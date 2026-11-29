@@ -1,0 +1,275 @@
+// Règles du jeu : moteur pur et déterministe.
+// Aucune dépendance (pas de DOM, pas de Node, pas de hasard) : le client solo,
+// le serveur multijoueur et le futur solveur exécutent exactement ce code.
+
+import { terrainAt } from './level';
+import { MOVE_COOLDOWN_TICKS, TICK_MS } from './types';
+import type { BoxState, Dir, GameEvent, GameState, GameStatus, LevelDef, PlayerState } from './types';
+
+const DELTA: Record<Dir, { dx: number; dy: number }> = {
+  up: { dx: 0, dy: -1 },
+  down: { dx: 0, dy: 1 },
+  left: { dx: -1, dy: 0 },
+  right: { dx: 1, dy: 0 },
+};
+
+export function createState(level: LevelDef, playerCount: 1 | 2 | 3 | 4, timeLimitSec: number): GameState {
+  if (playerCount > level.starts.length) {
+    throw new Error(
+      `Niveau ${level.id} : ${playerCount} joueur(s) demandé(s), ${level.starts.length} départ(s) disponible(s)`,
+    );
+  }
+  return {
+    tick: 0,
+    ticksLeft: (timeLimitSec * 1000) / TICK_MS,
+    status: 'playing',
+    playerCount,
+    boxes: level.boxes.map((b, id) => ({ id, x: b.x, y: b.y, weight: b.weight })),
+    players: level.starts.slice(0, playerCount).map((p, id) => ({
+      id,
+      x: p.x,
+      y: p.y,
+      alive: true,
+      facing: 'down' as Dir,
+      cooldown: 0,
+    })),
+  };
+}
+
+/** Une caisse lourde trop lourde pour l'équipe se comporte comme une caisse normale. */
+export function effectiveWeight(box: BoxState, playerCount: number): number {
+  return box.weight > playerCount ? 1 : box.weight;
+}
+
+export function isBoxOnGoal(level: LevelDef, box: BoxState): boolean {
+  return terrainAt(level, box.x, box.y) === 'goal';
+}
+
+/** Faux s'il ne reste pas assez de joueurs vivants pour pousser une caisse hors objectif. */
+export function canStillWin(level: LevelDef, state: GameState): boolean {
+  const alive = state.players.filter((p) => p.alive).length;
+  let needed = 0;
+  for (const b of state.boxes) {
+    if (!isBoxOnGoal(level, b)) needed = Math.max(needed, effectiveWeight(b, state.playerCount));
+  }
+  return alive >= needed;
+}
+
+/** Un déplacement d'une case : un joueur ou une caisse. */
+interface Move {
+  kind: 'player' | 'box';
+  id: number;
+  toX: number;
+  toY: number;
+}
+
+/** Une file d'acteurs alignés qui avancent ensemble (members[0] = queue, dernier = tête). */
+interface Chain {
+  dir: Dir;
+  members: number[];
+  /** Ce que la tête pousse, s'il y a lieu. */
+  pushed: { kind: 'player' | 'box'; id: number } | null;
+  moves: Move[];
+  ok: boolean;
+}
+
+const cellKey = (x: number, y: number): string => `${x},${y}`;
+const entityKey = (kind: 'player' | 'box', id: number): string => `${kind}:${id}`;
+
+export function step(
+  level: LevelDef,
+  state: GameState,
+  intents: (Dir | null)[],
+): { state: GameState; events: GameEvent[] } {
+  if (state.status !== 'playing') return { state, events: [] };
+
+  // Copie profonde : l'état reçu n'est jamais modifié.
+  const players: PlayerState[] = state.players.map((p) => ({ ...p }));
+  const boxes: BoxState[] = state.boxes.map((b) => ({ ...b }));
+
+  // --- 1. Avance du temps de recharge -------------------------------------
+  for (const p of players) p.cooldown = Math.max(0, p.cooldown - 1);
+
+  // --- 2. Acteurs : vivants, prêts, avec une intention ---------------------
+  const actorDir: (Dir | null)[] = players.map((p) => {
+    const d = intents[p.id] ?? null;
+    return p.alive && p.cooldown === 0 ? d : null;
+  });
+  for (const p of players) {
+    const d = actorDir[p.id];
+    if (d) p.facing = d;
+  }
+
+  // Occupation des cases au début du tick (les fantômes n'occupent rien).
+  const boxAt = new Map<string, number>();
+  for (const b of boxes) boxAt.set(cellKey(b.x, b.y), b.id);
+  const playerAt = new Map<string, number>();
+  for (const p of players) if (p.alive) playerAt.set(cellKey(p.x, p.y), p.id);
+
+  /** Case libre pour recevoir un objet poussé : ni mur, ni caisse, ni joueur. */
+  const isFree = (x: number, y: number): boolean =>
+    terrainAt(level, x, y) !== 'wall' && !boxAt.has(cellKey(x, y)) && !playerAt.has(cellKey(x, y));
+
+  /** Acteur allant dans la direction d sur la case (x, y), ou undefined. */
+  const actorOn = (x: number, y: number, d: Dir): number | undefined => {
+    const id = playerAt.get(cellKey(x, y));
+    return id !== undefined && actorDir[id] === d ? id : undefined;
+  };
+
+  // --- 3. Chaînes : acteurs de même direction sur des cases consécutives ---
+  // Une tête est un acteur sans acteur de même direction juste devant lui ;
+  // on remonte ensuite vers l'arrière pour collecter le reste de la chaîne.
+  const chains: Chain[] = [];
+  const chainOf = new Map<number, Chain>(); // id joueur → sa chaîne
+  for (const head of players) {
+    const d = actorDir[head.id];
+    if (!d) continue;
+    const { dx, dy } = DELTA[d];
+    if (actorOn(head.x + dx, head.y + dy, d) !== undefined) continue; // pas la tête
+    const members = [head.id];
+    let x = head.x - dx;
+    let y = head.y - dy;
+    for (let id = actorOn(x, y, d); id !== undefined; id = actorOn(x, y, d)) {
+      members.unshift(id);
+      x -= dx;
+      y -= dy;
+    }
+    const chain: Chain = { dir: d, members, pushed: null, moves: [], ok: false };
+    chains.push(chain);
+    for (const id of members) chainOf.set(id, chain);
+  }
+
+  // --- 4. Chaque chaîne regarde la case T devant sa tête -------------------
+  for (const chain of chains) {
+    const { dx, dy } = DELTA[chain.dir];
+    const head = players[chain.members[chain.members.length - 1]!]!;
+    const tx = head.x + dx;
+    const ty = head.y + dy;
+    const boxId = boxAt.get(cellKey(tx, ty));
+    const playerId = playerAt.get(cellKey(tx, ty));
+
+    if (terrainAt(level, tx, ty) === 'wall') {
+      chain.ok = false;
+    } else if (boxId !== undefined) {
+      // Caisse : assez de pousseurs alignés, et place libre derrière.
+      const box = boxes[boxId]!;
+      chain.ok =
+        chain.members.length >= effectiveWeight(box, state.playerCount) && isFree(tx + dx, ty + dy);
+      if (chain.ok) chain.pushed = { kind: 'box', id: boxId };
+    } else if (playerId !== undefined) {
+      // Coéquipier : poussable seulement s'il ne bouge pas lui-même.
+      chain.ok = actorDir[playerId] === null && isFree(tx + dx, ty + dy);
+      if (chain.ok) chain.pushed = { kind: 'player', id: playerId };
+    } else {
+      chain.ok = true; // case vide
+    }
+
+    if (chain.ok) {
+      for (const id of chain.members) {
+        const p = players[id]!;
+        chain.moves.push({ kind: 'player', id, toX: p.x + dx, toY: p.y + dy });
+      }
+      if (chain.pushed) {
+        chain.moves.push({ ...chain.pushed, toX: tx + dx, toY: ty + dy });
+      }
+    }
+  }
+
+  // --- 5. Conflits, jusqu'à stabilité --------------------------------------
+  // a) deux chaînes visent la même case        → elles échouent toutes ;
+  // b) deux chaînes poussent le même objet     → elles échouent toutes ;
+  // c) destination occupée par un objet qui ne bouge plus → la chaîne échoue.
+  for (let changed = true; changed; ) {
+    changed = false;
+    const live = chains.filter((c) => c.ok);
+    const byCell = new Map<string, Set<Chain>>();
+    const byEntity = new Map<string, Set<Chain>>();
+    for (const c of live) {
+      for (const m of c.moves) {
+        const ck = cellKey(m.toX, m.toY);
+        const ek = entityKey(m.kind, m.id);
+        if (!byCell.has(ck)) byCell.set(ck, new Set());
+        byCell.get(ck)!.add(c);
+        if (!byEntity.has(ek)) byEntity.set(ek, new Set());
+        byEntity.get(ek)!.add(c);
+      }
+    }
+    const failed = new Set<Chain>();
+    for (const group of [...byCell.values(), ...byEntity.values()]) {
+      if (group.size > 1) for (const c of group) failed.add(c);
+    }
+    // c) objet présent sur la case de destination et qui ne bouge pas.
+    for (const c of live) {
+      for (const m of c.moves) {
+        const ck = cellKey(m.toX, m.toY);
+        const b = boxAt.get(ck);
+        const p = playerAt.get(ck);
+        if (b !== undefined && !byEntity.has(entityKey('box', b))) failed.add(c);
+        if (p !== undefined && !byEntity.has(entityKey('player', p))) failed.add(c);
+      }
+    }
+    for (const c of failed) {
+      c.ok = false;
+      changed = true;
+    }
+  }
+
+  // --- 6. Application des mouvements réussis -------------------------------
+  const movedBoxes = new Set<number>();
+  for (const c of chains) {
+    if (!c.ok) continue;
+    for (const m of c.moves) {
+      if (m.kind === 'player') {
+        const p = players[m.id]!;
+        p.x = m.toX;
+        p.y = m.toY;
+        p.cooldown = MOVE_COOLDOWN_TICKS;
+      } else {
+        const b = boxes[m.id]!;
+        b.x = m.toX;
+        b.y = m.toY;
+        movedBoxes.add(m.id);
+      }
+    }
+  }
+
+  // Événements : par joueur (id croissant), puis caisses (id croissant), puis fin de partie.
+  const events: GameEvent[] = [];
+  for (const p of players) {
+    const chain = chainOf.get(p.id);
+    if (!chain) continue;
+    if (!chain.ok) {
+      events.push({ type: 'blocked', player: p.id });
+      continue;
+    }
+    events.push({ type: 'moved', player: p.id });
+    const isHead = chain.members[chain.members.length - 1] === p.id;
+    if (isHead && chain.pushed?.kind === 'box') {
+      events.push({ type: 'pushedBox', player: p.id, box: chain.pushed.id });
+    } else if (isHead && chain.pushed?.kind === 'player') {
+      events.push({ type: 'pushedPlayer', player: p.id, target: chain.pushed.id });
+    }
+  }
+  for (const b of boxes) {
+    if (movedBoxes.has(b.id) && isBoxOnGoal(level, b)) events.push({ type: 'boxOnGoal', box: b.id });
+  }
+
+  // --- 7. Victoire (prioritaire) ou fin du temps ---------------------------
+  let ticksLeft = state.ticksLeft;
+  let status: GameStatus = 'playing';
+  if (boxes.every((b) => isBoxOnGoal(level, b))) {
+    status = 'won';
+    events.push({ type: 'won' });
+  } else {
+    ticksLeft -= 1;
+    if (ticksLeft <= 0) {
+      status = 'lost';
+      events.push({ type: 'lost', reason: 'time' });
+    }
+  }
+
+  return {
+    state: { ...state, tick: state.tick + 1, ticksLeft, status, boxes, players },
+    events,
+  };
+}
