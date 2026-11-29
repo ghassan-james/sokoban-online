@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createState, parseLevel } from '@sokoban/core';
+import { COOP_DEFAULT_TIME_LIMIT_SEC, createState, parseLevel } from '@sokoban/core';
 import { step, TICK_MS, WALK_TICKS } from '@sokoban/core';
 import type { Dir, GameState, StateMessage } from '@sokoban/core';
 import { RemoteSession, type MessageChannel } from '../src/session/RemoteSession';
@@ -34,7 +34,7 @@ describe('RemoteSession', () => {
     const { room } = fakeRoom();
     const s = new RemoteSession(room, LEVEL, 1, 2);
     expect(s.localPlayer).toBe(1);
-    expect(s.state).toEqual(createState(LEVEL, 2, 180));
+    expect(s.state).toEqual(createState(LEVEL, 2, COOP_DEFAULT_TIME_LIMIT_SEC));
   });
 
   it("un message 'state' met à jour l'état et appelle onChange", () => {

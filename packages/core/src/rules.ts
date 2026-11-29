@@ -3,7 +3,7 @@
 // le serveur multijoueur et le futur solveur exécutent exactement ce code.
 
 import { terrainAt } from './level';
-import { DIAGONAL_TICKS, isDiagonal, PUSH_TICKS, TICK_MS, WALK_TICKS } from './types';
+import { DIAGONAL_TICKS, isDiagonal, PUSH_TICKS, TICK_MS, TURN_TICKS, WALK_TICKS } from './types';
 import type { BoxState, Dir, GameEvent, GameState, GameStatus, LevelDef, MoveKind, PlayerState } from './types';
 
 const DELTA: Record<Dir, { dx: number; dy: number }> = {
@@ -105,16 +105,36 @@ export function step(
     const d = intents[p.id] ?? null;
     return p.alive && p.cooldown === 0 ? d : null;
   });
-  for (const p of players) {
-    const d = actorDir[p.id];
-    if (d) p.facing = d;
-  }
 
   // Occupation des cases au début du tick (les fantômes n'occupent rien).
   const boxAt = new Map<string, number>();
   for (const b of boxes) boxAt.set(cellKey(b.x, b.y), b.id);
   const playerAt = new Map<string, number>();
   for (const p of players) if (p.alive) playerAt.set(cellKey(p.x, p.y), p.id);
+
+  // --- 2 bis. Se tourner avant de pousser ----------------------------------
+  // Un acteur orthogonal qui ferait pousser (caisse ou joueur vivant devant lui)
+  // sans déjà regarder dans cette direction se contente de se tourner : il ne
+  // bouge pas, ne forme aucune chaîne et reste un obstacle immobile ce tick.
+  // Le test ne regarde que l'instantané du début du tick : indépendant de l'ordre.
+  const turned = new Set<number>();
+  for (const p of players) {
+    const d = actorDir[p.id];
+    if (!d || isDiagonal(d) || p.facing === d) continue;
+    const { dx, dy } = DELTA[d];
+    const key = cellKey(p.x + dx, p.y + dy);
+    if (boxAt.has(key) || playerAt.has(key)) turned.add(p.id);
+  }
+  for (const id of turned) {
+    const p = players[id]!;
+    p.facing = actorDir[id]!;
+    p.cooldown = TURN_TICKS;
+    actorDir[id] = null;
+  }
+  for (const p of players) {
+    const d = actorDir[p.id];
+    if (d) p.facing = d;
+  }
 
   /** Case libre pour recevoir un objet poussé : ni mur, ni caisse, ni joueur. */
   const isFree = (x: number, y: number): boolean =>
@@ -178,8 +198,8 @@ export function step(
         chain.members.length >= effectiveWeight(box, state.playerCount) && isFree(tx + dx, ty + dy);
       if (chain.ok) chain.pushed = { kind: 'box', id: boxId };
     } else if (playerId !== undefined) {
-      // Coéquipier : poussable seulement s'il ne bouge pas lui-même.
-      chain.ok = actorDir[playerId] === null && isFree(tx + dx, ty + dy);
+      // Coéquipier : poussable seulement s'il ne bouge pas lui-même et ne se tourne pas.
+      chain.ok = actorDir[playerId] === null && !turned.has(playerId) && isFree(tx + dx, ty + dy);
       if (chain.ok) chain.pushed = { kind: 'player', id: playerId };
     } else {
       chain.ok = true; // case vide
@@ -260,6 +280,10 @@ export function step(
   // Événements : par joueur (id croissant), puis caisses (id croissant), puis fin de partie.
   const events: GameEvent[] = [];
   for (const p of players) {
+    if (turned.has(p.id)) {
+      events.push({ type: 'turned', player: p.id });
+      continue;
+    }
     const chain = chainOf.get(p.id);
     if (!chain) continue;
     if (!chain.ok) {

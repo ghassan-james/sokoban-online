@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { createState, parseLevel, step, terrainAt, WORLDS } from '@sokoban/core';
+import { createState, parseLevel, step, terrainAt, TURN_TICKS, WORLDS } from '@sokoban/core';
 import type { Dir, GameState, LevelDef } from '@sokoban/core';
 
 const levelsDir = resolve(import.meta.dirname, '../../../levels');
@@ -43,7 +43,8 @@ const loadCoop = (path: string): LevelDef =>
  * Rejoue une solution. Chaque coup donne l'intention de chaque joueur
  * (`U` `D` `L` `R`, ou `.` pour rester immobile) : `'DL'` = J1 en bas, J2 à gauche.
  * Avant un coup, on attend que les joueurs concernés soient prêts (temps de recharge),
- * puis on rejoue jusqu'à ce que chacun ait bougé ; échec si personne ne bouge 3 fois.
+ * puis on rejoue jusqu'à ce que chacun ait bougé (un joueur qui doit d'abord se tourner
+ * vers une caisse ou un coéquipier le fait) ; échec si personne ne bouge 3 fois.
  */
 function play(level: LevelDef, playerCount: 1 | 2 | 3 | 4, moves: string[]): GameState {
   let state = createState(level, playerCount, 600);
@@ -62,6 +63,8 @@ function play(level: LevelDef, playerCount: 1 | 2 | 3 | 4, moves: string[]): Gam
       let moved = false;
       for (const e of r.events) {
         if (e.type === 'moved' && pending.delete(e.player)) moved = true;
+        // Se tourner avant de pousser n'est pas un blocage : on attend la fin du tour.
+        if (e.type === 'turned') stuck = -TURN_TICKS;
       }
       if (!moved && ++stuck >= 3) throw new Error(`coup ${i} (${move}) : personne n'a bougé`);
     }

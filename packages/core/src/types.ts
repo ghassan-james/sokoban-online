@@ -54,6 +54,8 @@ export const WALK_TICKS = 3;
 export const DIAGONAL_TICKS = 4;
 /** Ticks d'attente après une poussée (toute la chaîne, et le joueur poussé). */
 export const PUSH_TICKS = 4;
+/** Ticks d'attente après s'être tourné vers une caisse ou un coéquipier (sans bouger). */
+export const TURN_TICKS = 3;
 
 /** Nature du dernier déplacement réussi d'un joueur. */
 export type MoveKind = 'walk' | 'diagonal' | 'push';
@@ -92,6 +94,7 @@ export interface GameState {
 export type GameEvent =
   | { type: 'moved'; player: number }
   | { type: 'blocked'; player: number }
+  | { type: 'turned'; player: number }
   | { type: 'pushedBox'; player: number; box: number }
   | { type: 'pushedPlayer'; player: number; target: number }
   | { type: 'boxOnGoal'; box: number }
