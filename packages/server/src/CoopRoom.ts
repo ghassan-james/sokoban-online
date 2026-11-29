@@ -1,0 +1,363 @@
+// Salle coopérative : 2 à 4 joueurs, code à 5 caractères, moteur @sokoban/core autoritaire.
+//
+// Phases : « lobby » (salle ouverte, l'hôte choisit le niveau) → « playing » (verrouillée,
+// un tick toutes les TICK_MS) → éventuellement « restarting » (pas assez de joueurs, attente
+// avant redémarrage) → retour au lobby après une victoire ou une défaite.
+// Tout l'état part en JSON simple (pas de @colyseus/schema).
+
+import { ErrorCode, Room, ServerError, type Client } from '@colyseus/core';
+import {
+  canStillWin,
+  COOP_DEFAULT_TIME_LIMIT_SEC,
+  createState,
+  ERRORS,
+  MAX_NAME_LENGTH,
+  NOT_ENOUGH_PLAYERS_RESTART_MS,
+  RECONNECTION_SECONDS,
+  step,
+  TICK_MS,
+} from '@sokoban/core';
+import type {
+  Dir,
+  GameState,
+  LevelDef,
+  LevelMessage,
+  LobbyMessage,
+  StateMessage,
+  VotesMessage,
+} from '@sokoban/core';
+import { getLevels } from './levels';
+import { generateRoomCode } from './roomCode';
+
+/** Codes des salles vivantes de ce processus. */
+const usedCodes = new Set<string>();
+
+const DIRS: readonly Dir[] = ['up', 'down', 'left', 'right'];
+const DEFAULT_LEVEL = 'coop/001';
+const MIN_PLAYERS = 2;
+
+type Phase = 'lobby' | 'playing' | 'restarting';
+
+interface Slot {
+  sessionId: string;
+  name: string;
+  connected: boolean;
+  client: Client;
+}
+
+interface Game {
+  level: LevelDef;
+  state: GameState;
+  /** gameSlots[i] = emplacement de salle du joueur i de la partie. */
+  gameSlots: number[];
+  /** Touche maintenue par joueur de la partie. */
+  held: (Dir | null)[];
+  /** Dernière direction reçue, gardée jusqu'au prochain tick où le joueur peut bouger. */
+  pending: (Dir | null)[];
+  /** sessionId des votants pour le redémarrage. */
+  votes: Set<string>;
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
+
+function cleanName(raw: unknown, fallback: string): string {
+  if (typeof raw !== 'string') return fallback;
+  const name = raw.trim().slice(0, MAX_NAME_LENGTH);
+  return name.length > 0 ? name : fallback;
+}
+
+export class CoopRoom extends Room {
+  /** Délai avant redémarrage après « pas assez de joueurs » (modifiable par les tests). */
+  static restartDelayMs = NOT_ENOUGH_PLAYERS_RESTART_MS;
+
+  private size: 2 | 3 | 4 = 2;
+  private unlockedMain = 0;
+  private slots: (Slot | null)[] = [];
+  private hostIndex = 0;
+  private levelId = DEFAULT_LEVEL;
+  private phase: Phase = 'lobby';
+  private game: Game | null = null;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+
+  onCreate(options: unknown): void {
+    const o = isRecord(options) ? options : {};
+    const size = o.size;
+    if (size !== 2 && size !== 3 && size !== 4) {
+      throw new ServerError(ErrorCode.APPLICATION_ERROR, ERRORS.invalidOptions);
+    }
+    this.size = size;
+    this.maxClients = size;
+    const unlocked = o.unlockedMain;
+    this.unlockedMain =
+      typeof unlocked === 'number' && Number.isFinite(unlocked) ? Math.max(0, Math.floor(unlocked)) : 0;
+    this.slots = Array.from({ length: size }, () => null);
+
+    let code: string;
+    do code = generateRoomCode(Math.random);
+    while (usedCodes.has(code));
+    usedCodes.add(code);
+    this.roomId = code;
+
+    this.onMessage('chooseLevel', (client, msg: unknown) => this.handleChooseLevel(client, msg));
+    this.onMessage('start', (client) => this.handleStart(client));
+    this.onMessage('intent', (client, msg: unknown) => this.handleIntent(client, msg));
+    this.onMessage('restartVote', (client) => this.handleRestartVote(client));
+  }
+
+  onJoin(client: Client, options: unknown): void {
+    if (this.phase !== 'lobby') throw new ServerError(ErrorCode.APPLICATION_ERROR, ERRORS.gameInProgress);
+    const index = this.slots.findIndex((s) => s === null);
+    if (index < 0) throw new ServerError(ErrorCode.APPLICATION_ERROR, ERRORS.roomFull);
+    const name = cleanName(isRecord(options) ? options.name : undefined, `Joueur ${index + 1}`);
+    this.slots[index] = { sessionId: client.sessionId, name, connected: true, client };
+    this.updateHost();
+    this.broadcastLobby();
+  }
+
+  /** Coupure sans consentement : en partie, le joueur devient un fantôme et peut revenir. */
+  onDrop(client: Client): void {
+    const index = this.slotIndexOf(client);
+    if (index < 0 || this.phase === 'lobby') return; // en salle : onLeave libère la place
+    const slot = this.slots[index]!;
+    slot.connected = false;
+    this.killPlayerOfSlot(index);
+    this.game?.votes.delete(slot.sessionId);
+    this.updateHost();
+    this.checkVotes();
+    this.allowReconnection(client, RECONNECTION_SECONDS).catch(() => {
+      // Délai dépassé : Colyseus appelle ensuite onLeave, qui libère la place.
+    });
+  }
+
+  onReconnect(client: Client): void {
+    const index = this.slotIndexOf(client);
+    if (index < 0) return;
+    const slot = this.slots[index]!;
+    slot.connected = true;
+    slot.client = client;
+    this.updateHost();
+    if (this.phase === 'lobby') {
+      this.broadcastLobby();
+      return;
+    }
+    // Il regarde la partie en cours en fantôme, et reprend sa place au prochain redémarrage.
+    const game = this.game;
+    if (game) {
+      const gameIndex = game.gameSlots.indexOf(index);
+      if (gameIndex >= 0) {
+        const msg: LevelMessage = { levelId: this.levelId, playerCount: game.state.playerCount, yourIndex: gameIndex };
+        client.send('level', msg);
+      }
+    }
+  }
+
+  onLeave(client: Client): void {
+    const index = this.slotIndexOf(client);
+    if (index < 0) return;
+    const slot = this.slots[index]!;
+    this.slots[index] = null;
+    this.killPlayerOfSlot(index);
+    this.game?.votes.delete(slot.sessionId);
+    this.updateHost();
+    if (this.phase === 'lobby') this.broadcastLobby();
+    else this.checkVotes();
+  }
+
+  onDispose(): void {
+    usedCodes.delete(this.roomId);
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.setTimestep();
+  }
+
+  // --- Messages des clients ------------------------------------------------
+
+  private handleChooseLevel(client: Client, msg: unknown): void {
+    if (!isRecord(msg) || typeof msg.levelId !== 'string') return;
+    const index = this.slotIndexOf(client);
+    if (index < 0 || this.phase !== 'lobby') return;
+    if (index !== this.hostIndex) return this.sendError(client, ERRORS.notHostChoose);
+    const levelId = msg.levelId;
+    if (!getLevels().has(levelId)) return this.sendError(client, ERRORS.levelUnknown);
+    const main = /^main\/(\d+)$/.exec(levelId);
+    if (main && Number(main[1]) > this.unlockedMain) return this.sendError(client, ERRORS.levelLocked);
+    if (!main && !levelId.startsWith('coop/')) return this.sendError(client, ERRORS.levelUnknown);
+    this.levelId = levelId;
+    this.broadcastLobby();
+  }
+
+  private handleStart(client: Client): void {
+    const index = this.slotIndexOf(client);
+    if (index < 0) return;
+    if (index !== this.hostIndex) return this.sendError(client, ERRORS.notHostStart);
+    if (this.phase !== 'lobby') return this.sendError(client, ERRORS.gameInProgress);
+    if (this.connectedSlots().length < MIN_PLAYERS) return this.sendError(client, ERRORS.notEnoughToStart);
+    const level = getLevels().get(this.levelId);
+    if (!level) return this.sendError(client, ERRORS.levelUnknown);
+    if (level.starts.length < this.connectedSlots().length) return this.sendError(client, ERRORS.levelTooSmall);
+    void this.lock();
+    this.startGame();
+  }
+
+  private handleIntent(client: Client, msg: unknown): void {
+    const game = this.game;
+    if (!game || !isRecord(msg)) return;
+    const dir = msg.dir;
+    if (dir !== null && !(typeof dir === 'string' && (DIRS as readonly string[]).includes(dir))) return;
+    const gameIndex = game.gameSlots.indexOf(this.slotIndexOf(client));
+    if (gameIndex < 0) return;
+    game.held[gameIndex] = dir as Dir | null;
+    if (dir !== null) game.pending[gameIndex] = dir as Dir;
+  }
+
+  private handleRestartVote(client: Client): void {
+    const game = this.game;
+    if (!game || this.phase !== 'playing') return;
+    const index = this.slotIndexOf(client);
+    if (index < 0 || !this.slots[index]!.connected) return;
+    game.votes.add(client.sessionId);
+    this.checkVotes();
+  }
+
+  // --- Partie ----------------------------------------------------------------
+
+  /** (Re)lance le niveau choisi avec tous les joueurs connectés. */
+  private startGame(): void {
+    const level = getLevels().get(this.levelId)!;
+    const gameSlots = this.connectedSlots();
+    const playerCount = gameSlots.length as 1 | 2 | 3 | 4;
+    this.game = {
+      level,
+      state: createState(level, playerCount, level.timeLimitSec ?? COOP_DEFAULT_TIME_LIMIT_SEC),
+      gameSlots,
+      held: gameSlots.map(() => null),
+      pending: gameSlots.map(() => null),
+      votes: new Set(),
+    };
+    this.phase = 'playing';
+    gameSlots.forEach((slotIndex, yourIndex) => {
+      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex };
+      this.slots[slotIndex]!.client.send('level', msg);
+    });
+    this.setTimestep(() => this.tick(), TICK_MS);
+  }
+
+  private tick(): void {
+    const game = this.game;
+    if (!game || this.phase !== 'playing') return;
+    const intents = game.state.players.map((p, i) => {
+      // step décrémente la recharge avant de tester cooldown === 0.
+      const canMove = p.alive && p.cooldown <= 1;
+      const intent = game.pending[i] ?? game.held[i] ?? null;
+      if (canMove) game.pending[i] = null;
+      return intent;
+    });
+    const { state, events } = step(game.level, game.state, intents);
+    game.state = state;
+    const msg: StateMessage = { state, events };
+    this.broadcast('state', msg);
+
+    if (state.status !== 'playing') {
+      this.backToLobby();
+    } else if (!canStillWin(game.level, state)) {
+      this.phase = 'restarting';
+      this.setTimestep();
+      this.broadcast('notEnoughPlayers', {});
+      this.restartTimer = setTimeout(() => {
+        this.restartTimer = null;
+        this.restart();
+      }, CoopRoom.restartDelayMs);
+    }
+  }
+
+  /** Redémarre le niveau avec les joueurs connectés, ou revient en salle s'ils sont trop peu. */
+  private restart(): void {
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.setTimestep();
+    if (this.connectedSlots().length < MIN_PLAYERS) {
+      this.backToLobby();
+      return;
+    }
+    this.startGame();
+  }
+
+  private backToLobby(): void {
+    this.setTimestep();
+    if (this.restartTimer) clearTimeout(this.restartTimer);
+    this.restartTimer = null;
+    this.game = null;
+    this.phase = 'lobby';
+    // Un joueur en attente de reconnexion garde sa place (connected: false) jusqu'au délai.
+    this.updateHost();
+    void this.unlock();
+    this.broadcastLobby();
+  }
+
+  /** Redémarre si plus de la moitié des joueurs connectés ont voté. */
+  private checkVotes(): void {
+    const game = this.game;
+    if (!game || this.phase !== 'playing') return;
+    const connected = this.connectedSlots().length;
+    const needed = Math.floor(connected / 2) + 1;
+    const msg: VotesMessage = { count: game.votes.size, needed };
+    this.broadcast('votes', msg);
+    if (connected > 0 && game.votes.size >= needed) this.restart();
+  }
+
+  /** Le joueur de cet emplacement devient un fantôme (il n'occupe plus de case). */
+  private killPlayerOfSlot(slotIndex: number): void {
+    const game = this.game;
+    if (!game) return;
+    const gameIndex = game.gameSlots.indexOf(slotIndex);
+    if (gameIndex < 0) return;
+    game.held[gameIndex] = null;
+    game.pending[gameIndex] = null;
+    game.state = {
+      ...game.state,
+      players: game.state.players.map((p) => (p.id === gameIndex ? { ...p, alive: false } : p)),
+    };
+  }
+
+  // --- Utilitaires -------------------------------------------------------------
+
+  private slotIndexOf(client: Client): number {
+    return this.slots.findIndex((s) => s !== null && s.sessionId === client.sessionId);
+  }
+
+  /** Emplacements occupés par un joueur connecté, par ordre croissant. */
+  private connectedSlots(): number[] {
+    const out: number[] = [];
+    this.slots.forEach((s, i) => {
+      if (s?.connected) out.push(i);
+    });
+    return out;
+  }
+
+  /** L'hôte reste tant qu'il est connecté ; sinon le joueur connecté de plus petit index prend sa place. */
+  private updateHost(): void {
+    if (this.slots[this.hostIndex]?.connected) return;
+    const connected = this.connectedSlots();
+    if (connected.length > 0) {
+      this.hostIndex = connected[0]!;
+      return;
+    }
+    const occupied = this.slots.findIndex((s) => s !== null);
+    if (occupied >= 0) this.hostIndex = occupied;
+  }
+
+  private broadcastLobby(): void {
+    const msg: LobbyMessage = {
+      code: this.roomId,
+      size: this.size,
+      hostIndex: this.hostIndex,
+      players: this.slots.flatMap((s, index) => (s ? [{ index, name: s.name, connected: s.connected }] : [])),
+      levelId: this.levelId,
+    };
+    this.broadcast('lobby', msg);
+  }
+
+  private sendError(client: Client, message: string): void {
+    client.send('error', { message });
+  }
+}

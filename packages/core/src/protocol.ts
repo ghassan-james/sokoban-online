@@ -1,0 +1,116 @@
+// Protocole réseau de la salle coopérative, partagé par le client et le serveur.
+// Les messages circulent en JSON simple (pas de synchronisation @colyseus/schema).
+
+import type { Dir, GameEvent, GameState } from './types';
+
+/** Nom de la salle Colyseus. */
+export const COOP_ROOM_NAME = 'coop';
+
+/** Caractères des codes de salle : sans I, L, O, 0 ni 1 (trop faciles à confondre). */
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+export const ROOM_CODE_LENGTH = 5;
+
+/** Longueur maximale d'un pseudo (tronqué au-delà). */
+export const MAX_NAME_LENGTH = 16;
+
+/** Durée par défaut d'une partie coop quand le niveau n'impose pas la sienne. */
+export const COOP_DEFAULT_TIME_LIMIT_SEC = 180;
+
+/** Délai entre « pas assez de joueurs » et le redémarrage automatique. */
+export const NOT_ENOUGH_PLAYERS_RESTART_MS = 3000;
+
+/** Fenêtre de reconnexion après une coupure en pleine partie. */
+export const RECONNECTION_SECONDS = 60;
+
+/** Options de `client.create('coop', …)`. */
+export interface CreateOptions {
+  size: 2 | 3 | 4;
+  name: string;
+  /** Nombre de niveaux principaux débloqués par l'hôte (main/001 à main/NNN). */
+  unlockedMain: number;
+}
+
+/** Options de `client.joinById(code, …)`. */
+export interface JoinOptions {
+  name: string;
+}
+
+// --- client → serveur ------------------------------------------------------
+
+export interface ChooseLevelMessage {
+  levelId: string;
+}
+export type StartMessage = Record<string, never>;
+export interface IntentMessage {
+  dir: Dir | null;
+}
+export type RestartVoteMessage = Record<string, never>;
+
+// --- serveur → client ------------------------------------------------------
+
+export interface LobbyPlayer {
+  /** Emplacement dans la salle (0 à 3). */
+  index: number;
+  name: string;
+  connected: boolean;
+}
+
+export interface LobbyMessage {
+  code: string;
+  size: number;
+  hostIndex: number;
+  players: LobbyPlayer[];
+  levelId: string;
+}
+
+export interface LevelMessage {
+  levelId: string;
+  playerCount: number;
+  /** Index du joueur local dans `GameState.players`. */
+  yourIndex: number;
+}
+
+export interface StateMessage {
+  state: GameState;
+  events: GameEvent[];
+}
+
+export interface VotesMessage {
+  count: number;
+  needed: number;
+}
+
+export type NotEnoughPlayersMessage = Record<string, never>;
+
+export interface ErrorMessage {
+  message: string;
+}
+
+/** Messages d'erreur (en français) envoyés par le serveur ou affichés par le client. */
+export const ERRORS = {
+  notHostStart: "Seul l'hôte peut lancer la partie",
+  notHostChoose: "Seul l'hôte peut choisir le niveau",
+  levelLocked: 'Niveau non débloqué',
+  levelUnknown: 'Niveau introuvable',
+  levelTooSmall: "Ce niveau n'a pas assez de départs pour tous les joueurs",
+  notEnoughToStart: 'Il faut au moins 2 joueurs pour lancer la partie',
+  roomFull: 'Salle pleine',
+  gameInProgress: 'Partie déjà en cours',
+  roomFullOrInProgress: 'Salle pleine ou partie déjà en cours',
+  roomNotFound: 'Salle introuvable',
+  invalidOptions: 'Options de salle invalides',
+} as const;
+
+/**
+ * Traduit l'erreur d'un `joinById` raté en message français.
+ * Le matchmaker Colyseus répond « room "X" not found » pour une salle inexistante et
+ * « room "X" is locked » pour une salle pleine ou en partie (les deux sont verrouillées) ;
+ * les refus émis par la salle elle-même sont déjà en français et sont repris tels quels.
+ */
+export function joinErrorMessage(message: string): string {
+  if (/not found/i.test(message)) return ERRORS.roomNotFound;
+  if (/is locked/i.test(message)) return ERRORS.roomFullOrInProgress;
+  if (/already full/i.test(message)) return ERRORS.roomFull;
+  if ((Object.values(ERRORS) as string[]).includes(message)) return message;
+  return ERRORS.roomNotFound;
+}
