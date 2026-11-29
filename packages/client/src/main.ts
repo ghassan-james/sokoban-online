@@ -1,11 +1,13 @@
 // Point d'entrée : configuration Phaser et choix du niveau de départ.
-// `?niveau=main/001` lance directement ce niveau (raccourci de test) ; sinon, menu d'accueil.
+// `?niveau=main/001` lance directement ce niveau (raccourci de test) ; sinon, menu d'accueil
+// (où `?salle=CODE` ouvre directement « Rejoindre »).
 
 import * as Phaser from 'phaser';
 import { hasLevel } from './levels';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
 import { LevelPickerScene } from './scenes/LevelPickerScene';
+import { LobbyScene } from './scenes/LobbyScene';
 import { MenuScene } from './scenes/MenuScene';
 
 function startLevelId(): string | null {
@@ -25,7 +27,7 @@ const game = new Phaser.Game({
     width: '100%',
     height: '100%',
   },
-  scene: [new BootScene(startLevelId()), MenuScene, LevelPickerScene, GameScene],
+  scene: [new BootScene(startLevelId()), MenuScene, LevelPickerScene, LobbyScene, GameScene],
 });
 
 // F11 : plein écran (le geste de l'utilisateur est requis, d'où l'appel direct ici).

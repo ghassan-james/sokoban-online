@@ -1,23 +1,37 @@
-// Partie solo : plateau, barre du haut, entrées, pause et fins de niveau.
+// Partie : plateau, barre du haut, entrées et fins de niveau.
+// Solo (LocalSession) : pause qui fige le temps, dialogues de fin.
+// En ligne (RemoteSession) : le serveur fait foi ; Échap ouvre un menu sans figer le temps,
+// votes et bandeaux d'information, retour à la salle d'attente quand le serveur y revient.
 
 import * as Phaser from 'phaser';
-import type { GameEvent, GameState } from '@sokoban/core';
+import type { ErrorMessage, GameEvent, GameState, LevelMessage, VotesMessage } from '@sokoban/core';
 import { dpadReserve, InputController } from '../input';
 import { computeBoardLayout } from '../layout';
-import { getLevel, getLevelSet } from '../levels';
+import { getLevel, getLevelSet, hasLevel } from '../levels';
+import { CONNECTION_LOST } from '../net';
 import { BoardView } from '../render/BoardView';
 import { loadSave, recordWin, writeSave } from '../save';
 import { LocalSession } from '../session/LocalSession';
+import { RemoteSession } from '../session/RemoteSession';
+import { gamePlayerNames, type RoomLink } from '../session/RoomLink';
 import type { Session } from '../session/Session';
 import { BACKGROUND_KEY } from '../themes';
-import { createButton, Dialog } from '../ui/Dialog';
+import { ACCENT, createButton, Dialog, FONT } from '../ui/Dialog';
 import { Hud, hudHeight } from '../ui/Hud';
+import type { LobbySceneData } from './LobbyScene';
 
 export interface GameSceneData {
   levelId: string;
+  /** Partie en ligne : salle ouverte et message 'level' reçu du serveur. */
+  online?: { link: RoomLink; level: LevelMessage };
 }
 
-type DialogKind = 'pause' | 'end';
+type DialogKind = 'pause' | 'end' | 'menu';
+
+/** Temps laissé pour lire « Victoire ! » avant de revenir à la salle. */
+const END_DELAY_MS = 2500;
+const SPECTATOR_TEXT = 'Spectateur — tu rejoindras au prochain redémarrage';
+const DANGER = '#ff7b7b';
 
 export class GameScene extends Phaser.Scene {
   private levelId = '';
@@ -25,11 +39,22 @@ export class GameScene extends Phaser.Scene {
   private background!: Phaser.GameObjects.Image;
   private board!: BoardView;
   private hud!: Hud;
-  private controls!: InputController;
+  private controls: InputController | null = null;
   private pauseButton!: Phaser.GameObjects.Container;
   private dialog: Dialog | null = null;
   private dialogKind: DialogKind | null = null;
   private unsubscribe: (() => void) | null = null;
+  /** Partie en ligne (null en solo). */
+  private online: { link: RoomLink; level: LevelMessage; names: string[] } | null = null;
+  private onlineOffs: (() => void)[] = [];
+  /** Fin de partie vue dans les 'state' (en ligne) : on attend un peu avant la salle. */
+  private ended: 'won' | 'lost' | null = null;
+  /** Changement de scène déjà demandé (les messages suivants sont ignorés). */
+  private leaving = false;
+  private firstSync = false;
+  private noticeText: Phaser.GameObjects.Text | null = null;
+  private votesText: Phaser.GameObjects.Text | null = null;
+  private noticeTimer: Phaser.Time.TimerEvent | null = null;
 
   constructor() {
     super('game');
@@ -37,10 +62,30 @@ export class GameScene extends Phaser.Scene {
 
   init(data: GameSceneData): void {
     this.levelId = data.levelId;
-    const save = loadSave();
-    this.session = new LocalSession(getLevel(data.levelId), save.timeLimitSec);
     this.dialog = null;
     this.dialogKind = null;
+    this.ended = null;
+    this.leaving = false;
+    this.firstSync = !!data.online;
+    this.onlineOffs = [];
+    this.noticeTimer = null;
+    this.noticeText = null;
+    this.votesText = null;
+    const online = data.online;
+    if (online) {
+      const { link, level } = online;
+      this.online = { link, level, names: gamePlayerNames(level, link.lobby) };
+      // Niveau inconnu de ce client (versions différentes) : plateau de secours, create() repart au menu.
+      const def = getLevel(hasLevel(level.levelId) ? level.levelId : 'coop/001');
+      this.session = new RemoteSession(link, def, level.yourIndex, level.playerCount);
+    } else {
+      this.online = null;
+      this.session = new LocalSession(getLevel(data.levelId), loadSave().timeLimitSec);
+    }
+  }
+
+  private get spectator(): boolean {
+    return this.session.localPlayer < 0;
   }
 
   create(): void {
@@ -48,34 +93,149 @@ export class GameScene extends Phaser.Scene {
     this.board = new BoardView(this, this.session.level, this.session.state);
     this.hud = new Hud(this, this.session.level);
     this.hud.setScore(loadSave().score);
-    this.controls = new InputController(this, (dir) => this.session.setIntent(dir));
+    // Un spectateur ne contrôle personne : ni clavier ni croix tactile.
+    this.controls = this.spectator ? null : new InputController(this, (dir) => this.session.setIntent(dir));
 
     this.unsubscribe = this.session.onChange((state, events) => this.handleChange(state, events));
     this.input.keyboard?.on('keydown-R', this.quickRestart, this);
     this.input.keyboard?.on('keydown-ESC', this.onEscape, this);
-    // Fenêtre ou onglet masqué : pause automatique, reprise uniquement par le joueur.
-    this.game.events.on(Phaser.Core.Events.BLUR, this.autoPause, this);
-    this.game.events.on(Phaser.Core.Events.HIDDEN, this.autoPause, this);
+    // Solo : fenêtre ou onglet masqué → pause automatique, reprise uniquement par le joueur.
+    // En ligne le serveur continue : pas de pause (InputController relâche déjà les touches).
+    if (!this.online) {
+      this.game.events.on(Phaser.Core.Events.BLUR, this.autoPause, this);
+      this.game.events.on(Phaser.Core.Events.HIDDEN, this.autoPause, this);
+    }
 
     this.scale.on(Phaser.Scale.Events.RESIZE, this.relayout, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+    if (this.online) this.setupOnline();
     this.relayout();
     this.hud.update(this.session.state);
   }
 
   override update(_time: number, delta: number): void {
+    this.board.updateLabels();
     if (this.dialogKind === 'pause') return;
     this.session.update(delta);
   }
 
   private handleChange(state: GameState, events: GameEvent[]): void {
-    // tick 0 = état initial (restart) : on replace sans animation.
-    this.board.sync(state, state.tick > 0);
+    // tick 0 = état initial (restart) : on replace sans animation. En ligne, le premier état
+    // reçu (ex. après une reconnexion en pleine partie) est aussi posé sans animation.
+    this.board.sync(state, state.tick > 0 && !this.firstSync);
+    this.firstSync = false;
     this.hud.update(state);
     for (const e of events) {
       if (e.type === 'won') this.onWon();
       else if (e.type === 'lost') this.onLost();
     }
+  }
+
+  // --- En ligne -------------------------------------------------------------------
+
+  private setupOnline(): void {
+    const online = this.online!;
+    const { link, level } = online;
+    if (link.closed) return this.toMenu(CONNECTION_LOST);
+    // Retour en salle d'attente pendant le changement de scène : on y va.
+    if (link.phase === 'lobby') {
+      this.scene.start('lobby', { link } satisfies LobbySceneData);
+      this.leaving = true;
+      return;
+    }
+    if (!hasLevel(level.levelId)) {
+      void link.leave();
+      return this.toMenu(`Niveau inconnu : ${level.levelId}`);
+    }
+    this.board.setNames(online.names);
+    const banner = (): Phaser.GameObjects.Text =>
+      this.add
+        .text(0, 0, '', {
+          fontFamily: FONT,
+          fontStyle: 'bold',
+          fontSize: '18px',
+          color: '#ffffff',
+          align: 'center',
+          backgroundColor: 'rgba(6,16,28,0.8)',
+          padding: { x: 12, y: 6 },
+        })
+        .setOrigin(0.5, 0)
+        .setDepth(55)
+        .setVisible(false);
+    this.noticeText = banner();
+    this.votesText = banner();
+    if (this.spectator) this.setNotice(SPECTATOR_TEXT, '#ffffff');
+
+    this.onlineOffs.push(
+      link.onMessage('level', (msg: LevelMessage) => this.restartWith(msg)),
+      link.onMessage('lobby', () => this.backToLobby()),
+      link.onMessage('votes', (msg: VotesMessage) => this.showVotes(msg)),
+      link.onMessage('notEnoughPlayers', () => this.setNotice('Pas assez de joueurs — on recommence', DANGER)),
+      link.onMessage('error', (msg: ErrorMessage) => this.setNotice(msg.message, DANGER, 4000)),
+      link.onConnection((up) =>
+        up ? this.setNotice('Reconnecté', '#ffffff', 2000) : this.setNotice('Connexion perdue, reconnexion…', DANGER),
+      ),
+      link.onClosed(() => this.toMenu(CONNECTION_LOST)),
+    );
+  }
+
+  /** Bandeau sous la barre du haut ; sans durée, il reste jusqu'au suivant. */
+  private setNotice(message: string, color: string, durationMs?: number): void {
+    const t = this.noticeText;
+    if (!t) return;
+    this.noticeTimer?.remove();
+    this.noticeTimer = null;
+    t.setText(message).setColor(color).setVisible(true);
+    if (durationMs) {
+      this.noticeTimer = this.time.delayedCall(durationMs, () => {
+        this.noticeTimer = null;
+        if (this.spectator) this.setNotice(SPECTATOR_TEXT, '#ffffff');
+        else t.setVisible(false);
+      });
+    }
+  }
+
+  private showVotes(msg: VotesMessage): void {
+    this.votesText?.setText(`Recommencer : ${msg.count}/${msg.needed}`).setVisible(msg.count > 0);
+  }
+
+  /** Nouveau départ décidé par le serveur (vote, manque de joueurs). */
+  private restartWith(level: LevelMessage): void {
+    if (this.leaving || !this.online) return;
+    this.leaving = true;
+    const data: GameSceneData = { levelId: level.levelId, online: { link: this.online.link, level } };
+    this.scene.restart(data);
+  }
+
+  /** Le serveur est revenu à la salle d'attente (fin de partie ou joueurs partis). */
+  private backToLobby(): void {
+    if (this.leaving || !this.online) return;
+    this.leaving = true;
+    const data: LobbySceneData = { link: this.online.link, ...(this.ended ? { result: this.ended } : {}) };
+    if (this.ended) this.time.delayedCall(END_DELAY_MS, () => this.scene.start('lobby', data));
+    else this.scene.start('lobby', data);
+  }
+
+  private toMenu(message?: string): void {
+    this.leaving = true;
+    this.scene.start('menu', message ? { message } : {});
+  }
+
+  private quitRoom(): void {
+    if (this.online) void this.online.link.leave();
+    this.toMenu();
+  }
+
+  /** Menu en ligne : le temps continue de s'écouler. */
+  private openOnlineMenu(): void {
+    if (this.dialogKind !== null) return;
+    this.session.setIntent(null);
+    const buttons = [
+      { label: 'Reprendre', onClick: () => this.closeDialog() },
+      ...(this.spectator ? [] : [{ label: 'Recommencer (vote)', onClick: () => this.restart() }]),
+      { label: 'Quitter la salle', onClick: () => this.quitRoom() },
+    ];
+    this.showDialog('menu', new Dialog(this, { title: 'Menu', buttons }));
   }
 
   /** Calcule la place du plateau pour la taille actuelle de la fenêtre et repositionne tout. */
@@ -93,14 +253,17 @@ export class GameScene extends Phaser.Scene {
     // Sur écran tactile, on laisse la place de la croix (en bas en portrait, à droite en paysage).
     let boardW = width;
     let boardH = height;
-    if (this.controls.touch) {
+    if (this.controls?.touch) {
       if (height >= width) boardH -= dpadReserve(width, height);
       else boardW -= dpadReserve(width, height);
     }
     const { level } = this.session;
     this.board.layout(computeBoardLayout(boardW, boardH, level.width, level.height, hudH));
     this.hud.layout(width);
-    this.controls.layout(width, height);
+    this.controls?.layout(width, height);
+    const small = width < 600;
+    this.noticeText?.setPosition(width / 2, hudH + 10).setFontSize(small ? 15 : 18);
+    this.votesText?.setPosition(width / 2, hudH + (small ? 46 : 54)).setFontSize(small ? 15 : 18);
 
     this.pauseButton?.destroy();
     const size = width < 600 ? 44 : 48;
@@ -123,6 +286,7 @@ export class GameScene extends Phaser.Scene {
 
   private onEscape(): void {
     if (this.dialogKind === 'pause') this.resume();
+    else if (this.dialogKind === 'menu') this.closeDialog();
     else if (this.dialogKind === null) this.openPause();
   }
 
@@ -131,6 +295,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private openPause(): void {
+    if (this.online) return this.openOnlineMenu();
     if (this.dialogKind !== null || this.session.state.status !== 'playing') return;
     this.session.setIntent(null);
     this.showDialog(
@@ -152,6 +317,18 @@ export class GameScene extends Phaser.Scene {
 
   private onWon(): void {
     const mainLevels = getLevelSet().main;
+    if (this.online) {
+      this.ended = 'won';
+      // Seuls les niveaux principaux comptent pour la progression ; un spectateur n'a rien gagné.
+      if (!this.spectator && this.levelId.startsWith('main/')) {
+        const saved = recordWin(loadSave(), this.levelId, mainLevels.length);
+        writeSave(saved);
+        this.hud.setScore(saved.score);
+      }
+      this.closeDialog();
+      this.setNotice('Victoire !', ACCENT);
+      return;
+    }
     const saved = recordWin(loadSave(), this.levelId, mainLevels.length);
     writeSave(saved);
     this.hud.setScore(saved.score);
@@ -175,6 +352,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onLost(): void {
+    if (this.online) {
+      this.ended = 'lost';
+      this.closeDialog();
+      this.setNotice('Temps écoulé', '#ff5c5c');
+      return;
+    }
     this.showDialog(
       'end',
       new Dialog(this, {
@@ -195,10 +378,20 @@ export class GameScene extends Phaser.Scene {
 
   private restart(): void {
     this.closeDialog();
+    // En ligne, recommencer est un vote ; un spectateur ne vote pas.
+    if (this.online && (this.spectator || this.ended)) return;
     this.session.restart();
   }
 
   private cleanup(): void {
+    for (const off of this.onlineOffs) off();
+    this.onlineOffs = [];
+    this.noticeTimer?.remove();
+    this.noticeTimer = null;
+    this.noticeText?.destroy();
+    this.votesText?.destroy();
+    this.noticeText = null;
+    this.votesText = null;
     this.unsubscribe?.();
     this.unsubscribe = null;
     this.scale.off(Phaser.Scale.Events.RESIZE, this.relayout, this);
@@ -207,7 +400,8 @@ export class GameScene extends Phaser.Scene {
     this.input.keyboard?.off('keydown-R', this.quickRestart, this);
     this.input.keyboard?.off('keydown-ESC', this.onEscape, this);
     this.closeDialog();
-    this.controls.destroy();
+    this.controls?.destroy();
+    this.controls = null;
     this.hud.destroy();
     this.board.destroy();
     this.session.dispose();

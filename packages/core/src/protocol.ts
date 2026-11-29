@@ -61,6 +61,8 @@ export interface LobbyMessage {
   hostIndex: number;
   players: LobbyPlayer[];
   levelId: string;
+  /** Emplacement du destinataire (chaque joueur reçoit son propre message). */
+  yourIndex: number;
 }
 
 export interface LevelMessage {
@@ -68,6 +70,8 @@ export interface LevelMessage {
   playerCount: number;
   /** Index du joueur local dans `GameState.players`, ou -1 s'il est spectateur (hors de la partie). */
   yourIndex: number;
+  /** Pseudos des joueurs de la partie, par index dans `GameState.players`. */
+  names: string[];
 }
 
 export interface StateMessage {

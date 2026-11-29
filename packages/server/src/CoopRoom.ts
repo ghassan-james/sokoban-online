@@ -159,6 +159,7 @@ export class CoopRoom extends Room {
         levelId: this.levelId,
         playerCount: game.state.playerCount,
         yourIndex: game.gameSlots.indexOf(index), // -1 = spectateur
+        names: this.gameNames(game.gameSlots),
       };
       client.send('level', msg);
     }
@@ -252,12 +253,13 @@ export class CoopRoom extends Room {
       votes: new Set(),
     };
     this.phase = 'playing';
+    const names = this.gameNames(gameSlots);
     gameSlots.forEach((slotIndex, yourIndex) => {
-      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex };
+      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex, names };
       this.slots[slotIndex]!.client.send('level', msg);
     });
     for (const slotIndex of spectators) {
-      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex: -1 };
+      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex: -1, names };
       this.slots[slotIndex]!.client.send('level', msg);
     }
     this.setTimestep(() => this.guarded('tick', () => this.tick()), TICK_MS);
@@ -359,6 +361,11 @@ export class CoopRoom extends Room {
 
   // --- Utilitaires -------------------------------------------------------------
 
+  /** Pseudos des joueurs de la partie (un emplacement libéré depuis garde un nom générique). */
+  private gameNames(gameSlots: readonly number[]): string[] {
+    return gameSlots.map((slotIndex, i) => this.slots[slotIndex]?.name ?? `Joueur ${i + 1}`);
+  }
+
   private slotIndexOf(client: Client): number {
     return this.slots.findIndex((s) => s !== null && s.sessionId === client.sessionId);
   }
@@ -384,15 +391,20 @@ export class CoopRoom extends Room {
     if (occupied >= 0) this.hostIndex = occupied;
   }
 
+  /** État de la salle d'attente, envoyé à chacun avec son propre emplacement (`yourIndex`). */
   private broadcastLobby(): void {
-    const msg: LobbyMessage = {
+    const base: Omit<LobbyMessage, 'yourIndex'> = {
       code: this.roomId,
       size: this.size,
       hostIndex: this.hostIndex,
       players: this.slots.flatMap((s, index) => (s ? [{ index, name: s.name, connected: s.connected }] : [])),
       levelId: this.levelId,
     };
-    this.broadcast('lobby', msg);
+    this.slots.forEach((slot, yourIndex) => {
+      if (!slot?.connected) return;
+      const msg: LobbyMessage = { ...base, yourIndex };
+      slot.client.send('lobby', msg);
+    });
   }
 
   private sendError(client: Client, message: string): void {

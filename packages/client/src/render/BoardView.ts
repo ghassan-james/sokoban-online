@@ -21,7 +21,13 @@ const FACING_SPRITE: Record<Dir, string> = {
   right: SPRITES.playerRight,
 };
 
-const DEPTH = { frame: 0, floor: 1, goal: 2, wall: 3, box: 4, player: 5 } as const;
+const DEPTH = { frame: 0, floor: 1, goal: 2, wall: 3, box: 4, player: 5, label: 6 } as const;
+
+/** Couleur CSS d'un joueur (le joueur 1, non teinté, a son pseudo en blanc). */
+export function playerColorCss(index: number): string {
+  const tint = PLAYER_TINTS[index] ?? 0xffffff;
+  return `#${tint.toString(16).padStart(6, '0')}`;
+}
 
 /** Objet posé sur une case fixe (sol, mur, objectif). */
 interface CellImage {
@@ -42,6 +48,8 @@ export class BoardView {
   private readonly cells: CellImage[] = [];
   private readonly boxes: Mobile[] = [];
   private readonly players: Mobile[] = [];
+  /** Pseudos au-dessus des joueurs (parties en ligne seulement). */
+  private labels: Phaser.GameObjects.Text[] = [];
   private readonly frameBacking: Phaser.GameObjects.Rectangle;
   private readonly frameParts: {
     top: Phaser.GameObjects.TileSprite;
@@ -147,6 +155,36 @@ export class BoardView {
     fit(br, x + w + p, y + h + p);
   }
 
+  /** Affiche un pseudo au-dessus de chaque joueur (index = joueur de la partie). */
+  setNames(names: readonly string[]): void {
+    for (const t of this.labels) t.destroy();
+    this.labels = this.players.map((_, i) =>
+      this.scene.add
+        .text(0, 0, names[i] ?? '', {
+          fontFamily: 'Segoe UI, Arial, sans-serif',
+          fontStyle: 'bold',
+          color: playerColorCss(i),
+          stroke: '#000000',
+          strokeThickness: 3,
+        })
+        .setOrigin(0.5, 1)
+        .setDepth(DEPTH.label),
+    );
+    this.updateLabels();
+  }
+
+  /** Recale les pseudos sur les joueurs (à appeler à chaque image : les joueurs sont animés). */
+  updateLabels(): void {
+    const { tile } = this.current;
+    const size = Math.round(Math.max(11, Math.min(18, tile * 0.3)));
+    this.labels.forEach((t, i) => {
+      const m = this.players[i];
+      if (!m) return;
+      if (t.style.fontSize !== `${size}px`) t.setFontSize(size);
+      t.setPosition(m.img.x + tile / 2, m.img.y + 2).setAlpha(m.img.alpha);
+    });
+  }
+
   /** Met caisses et joueurs à jour ; anime vers la nouvelle case si `animate`. */
   sync(state: GameState, animate: boolean): void {
     state.boxes.forEach((b, i) => {
@@ -190,6 +228,8 @@ export class BoardView {
   }
 
   destroy(): void {
+    for (const t of this.labels) t.destroy();
+    this.labels = [];
     for (const c of this.cells) c.img.destroy();
     for (const m of [...this.boxes, ...this.players]) {
       this.scene.tweens.killTweensOf(m.img);

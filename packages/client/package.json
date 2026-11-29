@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.test.json"
   },
   "dependencies": {
+    "@colyseus/sdk": "0.18.10",
     "@sokoban/core": "0.0.0",
     "phaser": "4.2.1"
   },

@@ -1,6 +1,12 @@
-// Menu d'accueil : Solo, salles en ligne (bientôt) et réglage du chrono.
+// Menu d'accueil : Solo, salles en ligne (créer / rejoindre) et réglage du chrono.
+// `?salle=CODE` dans l'URL ouvre directement « Rejoindre » avec ce code.
 
 import * as Phaser from 'phaser';
+import type { Room } from '@colyseus/sdk';
+import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH } from '@sokoban/core';
+import { codeFromUrl, createRoom, joinRoom, loadPseudo, savePseudo } from '../net';
+import { RoomLink } from '../session/RoomLink';
+import { DomForm } from '../ui/DomForm';
 import { loadSave, MAX_TIME_SEC, MIN_TIME_SEC, writeSave } from '../save';
 import type { SaveData } from '../save';
 import { BACKGROUND_KEY } from '../themes';
@@ -8,22 +14,45 @@ import { ACCENT, createButton, FONT } from '../ui/Dialog';
 import { formatClock } from '../ui/Hud';
 
 const TIME_STEP_SEC = 30;
+const CONNECTING = 'Connexion au serveur…';
+
+/** L'URL `?salle=` n'est utilisée qu'au premier affichage du menu. */
+let urlCodeHandled = false;
+
+export interface MenuSceneData {
+  /** Message à afficher en arrivant (ex. salle fermée). */
+  message?: string;
+}
 
 export class MenuScene extends Phaser.Scene {
   private save!: SaveData;
+  private notice: string | null = null;
+  private form: DomForm | null = null;
+  /** Incrémenté à chaque connexion lancée ou abandonnée : une réponse périmée est ignorée. */
+  private attempt = 0;
 
   constructor() {
     super('menu');
   }
 
-  init(): void {
+  init(data?: MenuSceneData): void {
     this.save = loadSave();
+    this.notice = data?.message ?? null;
+    this.form = null;
   }
 
   create(): void {
     this.scale.on(Phaser.Scale.Events.RESIZE, this.build, this);
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scale.off(Phaser.Scale.Events.RESIZE, this.build, this));
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this.build, this);
+      this.closeForm();
+    });
     this.build();
+
+    const urlCode = urlCodeHandled ? null : codeFromUrl(window.location.search);
+    urlCodeHandled = true;
+    if (this.notice) this.openNotice(this.notice);
+    else if (urlCode) this.openJoin(urlCode);
   }
 
   private build(): void {
@@ -50,10 +79,9 @@ export class MenuScene extends Phaser.Scene {
     let y = height * 0.38;
     createButton(this, width / 2, y, btnW, btnH, 'Solo', () => this.openSolo());
     y += btnH * 1.3;
-    const soon = { enabled: false, fontSize: Math.round(btnH * 0.34) };
-    createButton(this, width / 2, y, btnW, btnH, 'Créer une salle (Bientôt)', () => {}, soon);
+    createButton(this, width / 2, y, btnW, btnH, 'Créer une salle', () => this.openCreate());
     y += btnH * 1.3;
-    createButton(this, width / 2, y, btnW, btnH, 'Rejoindre (Bientôt)', () => {}, soon);
+    createButton(this, width / 2, y, btnW, btnH, 'Rejoindre', () => this.openJoin(''));
     y += btnH * 1.7;
     this.buildSlider(width / 2, y, btnW);
   }
@@ -61,6 +89,124 @@ export class MenuScene extends Phaser.Scene {
   private openSolo(): void {
     const world = Math.min(6, Math.floor((this.save.unlockedMain - 1) / 20));
     this.scene.start('picker', { world });
+  }
+
+  // --- Salles en ligne ---------------------------------------------------------
+
+  private showForm(form: DomForm): void {
+    this.closeForm();
+    this.form = form;
+  }
+
+  private closeForm(): void {
+    this.attempt++;
+    this.form?.destroy();
+    this.form = null;
+  }
+
+  private pseudoField() {
+    return {
+      kind: 'text' as const,
+      name: 'pseudo',
+      label: 'Ton pseudo',
+      value: loadPseudo(),
+      placeholder: 'Joueur',
+      maxLength: MAX_NAME_LENGTH,
+      autocomplete: 'nickname',
+    };
+  }
+
+  private openCreate(): void {
+    if (this.form) return;
+    this.showForm(
+      new DomForm({
+        title: 'Créer une salle',
+        fields: [
+          this.pseudoField(),
+          {
+            kind: 'choice',
+            name: 'size',
+            label: 'Nombre de joueurs',
+            options: ['2', '3', '4'].map((v) => ({ value: v, label: v })),
+            value: '2',
+          },
+        ],
+        submitLabel: 'Créer',
+        cancelLabel: 'Annuler',
+        onSubmit: (v) => {
+          const name = v.pseudo ?? '';
+          savePseudo(name);
+          const n = Number(v.size);
+          const size = n === 3 || n === 4 ? n : 2;
+          this.connect(() => createRoom({ size, name, unlockedMain: this.save.unlockedMain }));
+        },
+        onCancel: () => this.closeForm(),
+      }),
+    );
+  }
+
+  private openJoin(code: string): void {
+    if (this.form) return;
+    this.showForm(
+      new DomForm({
+        title: 'Rejoindre une salle',
+        fields: [
+          this.pseudoField(),
+          {
+            kind: 'text',
+            name: 'code',
+            label: 'Code de la salle',
+            value: code,
+            placeholder: 'ABCDE',
+            maxLength: ROOM_CODE_LENGTH,
+            uppercase: true,
+          },
+        ],
+        submitLabel: 'Rejoindre',
+        cancelLabel: 'Annuler',
+        onSubmit: (v) => {
+          const name = v.pseudo ?? '';
+          savePseudo(name);
+          this.connect(() => joinRoom(v.code ?? '', name));
+        },
+        onCancel: () => this.closeForm(),
+      }),
+    );
+  }
+
+  /** Lance la connexion ; succès → salle d'attente, échec → message dans le formulaire. */
+  private connect(open: () => Promise<Room>): void {
+    const form = this.form;
+    if (!form) return;
+    const attempt = ++this.attempt;
+    form.setBusy(CONNECTING);
+    open().then(
+      (room) => {
+        if (attempt !== this.attempt) {
+          void room.leave().catch(() => {}); // annulé entre-temps
+          return;
+        }
+        const link = new RoomLink(room);
+        this.closeForm();
+        this.scene.start('lobby', { link });
+      },
+      (err: unknown) => {
+        if (attempt !== this.attempt) return;
+        form.setBusy(null);
+        form.setError(err instanceof Error ? err.message : String(err));
+      },
+    );
+  }
+
+  private openNotice(message: string): void {
+    this.showForm(
+      new DomForm({
+        title: 'Partie en ligne',
+        message,
+        submitLabel: 'OK',
+        onSubmit: () => this.closeForm(),
+      }),
+    );
   }
 
   private buildSlider(cx: number, y: number, w: number): void {

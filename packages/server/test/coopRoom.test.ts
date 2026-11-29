@@ -141,7 +141,8 @@ describe('CoopRoom', () => {
       [0, 'Alice'],
       [1, 'Bob'],
     ]);
-    await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+    expect(lobby.yourIndex).toBe(1);
+    expect((await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2)).yourIndex).toBe(0);
     await expect(colyseus.sdk.joinById(a.roomId, { name: 'Carol' })).rejects.toThrow(/locked|full/);
   });
 
@@ -183,8 +184,8 @@ describe('CoopRoom', () => {
 
     const la = await ia.next<LevelMessage>('level');
     const lb = await ib.next<LevelMessage>('level');
-    expect(la).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 0 });
-    expect(lb).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 1 });
+    expect(la).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 0, names: ['Alice', 'Bob'] });
+    expect(lb).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 1, names: ['Alice', 'Bob'] });
 
     const s1 = await ia.next<StateMessage>('state');
     const s2 = await ia.next<StateMessage>('state');
@@ -280,7 +281,12 @@ describe('CoopRoom à 3', () => {
     const { room: c, box: ic } = await joinRoom(a.roomId, 'Carol');
     await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 3);
     a.send('start', {}); // coop/001 par défaut
-    expect(await ic.next<LevelMessage>('level')).toEqual({ levelId: 'coop/001', playerCount: 3, yourIndex: 2 });
+    expect(await ic.next<LevelMessage>('level')).toEqual({
+      levelId: 'coop/001',
+      playerCount: 3,
+      yourIndex: 2,
+      names: ['Alice', 'Bob', 'Carol'],
+    });
 
     // Coupure de C sans reconnexion automatique : on se reconnectera à la main plus tard.
     c.reconnection.enabled = false;
@@ -295,12 +301,18 @@ describe('CoopRoom à 3', () => {
       levelId: 'coop/001',
       playerCount: 2,
       yourIndex: 0,
+      names: ['Alice', 'Bob'],
     });
     await ib.next<LevelMessage>('level', (m) => m.playerCount === 2);
 
     const c2 = await colyseus.sdk.reconnect(token);
     const ic2 = inbox(c2);
-    expect(await ic2.next<LevelMessage>('level')).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: -1 });
+    expect(await ic2.next<LevelMessage>('level')).toEqual({
+      levelId: 'coop/001',
+      playerCount: 2,
+      yourIndex: -1,
+      names: ['Alice', 'Bob'],
+    });
     const s = await ic2.next<StateMessage>('state');
     expect(s.state.players).toHaveLength(2);
   });
