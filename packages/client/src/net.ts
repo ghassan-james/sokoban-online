@@ -64,13 +64,22 @@ export function savePseudo(name: string, storage: Storage | null = defaultStorag
 
 export const COOP_TIME_KEY = 'sokoban-online/coop-time';
 
+/** Valeur texte d'un temps (formulaire, stockage) : « 600 », ou « none » pour sans limite. */
+export function coopTimeValue(sec: number | null): string {
+  return sec === null ? 'none' : String(sec);
+}
+
+/** Temps lu depuis sa valeur texte : « none » = sans limite (null) ; hors liste → 600 s. */
+export function parseCoopTimeValue(raw: string | null | undefined): number | null {
+  if (raw === 'none') return null;
+  const n = Number(raw);
+  return raw != null && raw !== '' && COOP_TIME_CHOICES_SEC.includes(n) ? n : COOP_DEFAULT_TIME_LIMIT_SEC;
+}
+
 /** Dernier temps choisi pour une salle coop sur cet appareil (600 s par défaut ; null = sans limite). */
 export function loadCoopTime(storage: Storage | null = defaultStorage()): number | null {
   try {
-    const raw = storage?.getItem(COOP_TIME_KEY);
-    if (raw === 'none') return null;
-    const n = Number(raw);
-    return raw != null && COOP_TIME_CHOICES_SEC.includes(n) ? n : COOP_DEFAULT_TIME_LIMIT_SEC;
+    return parseCoopTimeValue(storage?.getItem(COOP_TIME_KEY));
   } catch {
     return COOP_DEFAULT_TIME_LIMIT_SEC;
   }
@@ -78,7 +87,7 @@ export function loadCoopTime(storage: Storage | null = defaultStorage()): number
 
 export function saveCoopTime(sec: number | null, storage: Storage | null = defaultStorage()): void {
   try {
-    storage?.setItem(COOP_TIME_KEY, sec === null ? 'none' : String(sec));
+    storage?.setItem(COOP_TIME_KEY, coopTimeValue(sec));
   } catch {
     // Stockage indisponible : le choix ne sera simplement pas mémorisé.
   }

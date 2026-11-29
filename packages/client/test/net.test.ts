@@ -6,6 +6,8 @@ import {
   isValidCode,
   joinRoom,
   coopTimeLabel,
+  coopTimeValue,
+  parseCoopTimeValue,
   COOP_TIME_KEY,
   loadCoopTime,
   saveCoopTime,
@@ -71,6 +73,14 @@ describe('temps coop', () => {
     expect(loadCoopTime(st)).toBe(600);
     expect(coopTimeLabel(180)).toBe('3 min');
     expect(coopTimeLabel(null)).toBe('Sans limite');
+  });
+
+  it('valeur du formulaire : « Sans limite » reste null (pas remplacé par 600)', () => {
+    expect(parseCoopTimeValue(coopTimeValue(null))).toBeNull();
+    for (const t of [180, 300, 600, 1200]) expect(parseCoopTimeValue(coopTimeValue(t))).toBe(t);
+    expect(parseCoopTimeValue(undefined)).toBe(600);
+    expect(parseCoopTimeValue('')).toBe(600);
+    expect(parseCoopTimeValue('42')).toBe(600);
   });
 
   it('sans planter si le stockage échoue', () => {

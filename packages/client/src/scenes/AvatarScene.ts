@@ -337,7 +337,7 @@ export class AvatarScene extends Phaser.Scene {
   private readPads(now: number): void {
     let pads: readonly (PadLike | null)[] = [];
     try {
-      pads = navigator.getGamepads?.() ?? [];
+      pads = Array.from(navigator.getGamepads?.() ?? []);
     } catch {
       return;
     }

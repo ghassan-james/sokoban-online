@@ -131,7 +131,7 @@ export class InputController {
   update(): void {
     let pads: readonly (PadLike | null)[] = [];
     try {
-      pads = navigator.getGamepads?.() ?? [];
+      pads = Array.from(navigator.getGamepads?.() ?? []);
     } catch {
       return; // API refusée (politique de permissions)
     }
