@@ -108,6 +108,7 @@ const MOVE_DIRS: Record<string, Dir> = { U: 'up', D: 'down', L: 'left', R: 'righ
  */
 async function playOnline(rooms: SDKRoom[], box: Inbox, moves: string[]): Promise<GameState> {
   let state = (await box.next<StateMessage>('state')).state;
+  const seqs = rooms.map(() => 0);
   for (const [i, move] of moves.entries()) {
     const dirs = [...move].map((c) => (c === '.' ? null : MOVE_DIRS[c]!));
     const pending = new Set(dirs.flatMap((d, p) => (d ? [p] : [])));
@@ -115,8 +116,8 @@ async function playOnline(rooms: SDKRoom[], box: Inbox, moves: string[]): Promis
       if (tries >= 5) throw new Error(`coup ${i} (${move}) : personne n'a bougé`);
       while ([...pending].some((p) => state.players[p]!.cooldown > 1)) state = (await box.next<StateMessage>('state')).state;
       for (const p of pending) {
-        rooms[p]!.send('intent', { dir: dirs[p] });
-        rooms[p]!.send('intent', { dir: null });
+        rooms[p]!.send('intent', { dir: dirs[p], seq: ++seqs[p]! });
+        rooms[p]!.send('intent', { dir: null, seq: ++seqs[p]! });
       }
       for (let k = 0; k < 4 && pending.size > 0 && state.status === 'playing'; k++) {
         const m = await box.next<StateMessage>('state');
@@ -197,7 +198,7 @@ describe('CoopRoom', () => {
     // Messages mal formés : ignorés sans planter la salle.
     a.send('chooseLevel', { levelId: 42 });
     a.send('chooseLevel', null);
-    a.send('intent', { dir: 'diagonal' });
+    a.send('intent', { dir: 'diagonal', seq: 1 });
 
     a.send('chooseLevel', { levelId: 'main/003' });
     const lobby = await ia.next<LobbyMessage>('lobby', (m) => m.levelId === 'main/003');
@@ -234,8 +235,8 @@ describe('CoopRoom', () => {
     const before = await ia.next<StateMessage>('state');
     const x0 = before.state.players[0]!.x;
     // Une pression brève : la direction est gardée jusqu'au prochain tick utile.
-    a.send('intent', { dir: 'right' });
-    a.send('intent', { dir: null });
+    a.send('intent', { dir: 'right', seq: 1 });
+    a.send('intent', { dir: null, seq: 2 });
     const moved = await ia.next<StateMessage>('state', (m) => m.state.players[0]!.x !== x0);
     expect(moved.state.players[0]!.x).toBe(x0 + 1);
     expect(moved.events).toContainEqual({ type: 'moved', player: 0 });
@@ -245,9 +246,42 @@ describe('CoopRoom', () => {
     const { a, ia } = await startedCoop();
     // Depuis (1,1) sur coop/001, la diagonale bas-droite vise un mur : refusée, mais le
     // joueur se tourne, preuve que l'intention a été acceptée par la salle.
-    a.send('intent', { dir: 'downRight' });
+    a.send('intent', { dir: 'downRight', seq: 1 });
     const turned = await ia.next<StateMessage>('state', (m) => m.state.players[0]!.facing === 'downRight');
     expect(turned.state.players[0]!.facing).toBe('downRight');
+  });
+
+  it('les intentions portent un seq et les acks le renvoient', async () => {
+    const { a, ia } = await startedCoop();
+    const first = await ia.next<StateMessage>('state');
+    expect(first.acks).toEqual([0, 0]);
+    a.send('intent', { dir: null, seq: 1 });
+    const acked = await ia.next<StateMessage>('state', (m) => m.acks[0] === 1);
+    expect(acked.acks).toEqual([1, 0]);
+  });
+
+  it('un seq périmé ou invalide est ignoré', async () => {
+    const { a, ia } = await startedCoop();
+    await ia.next<StateMessage>('state');
+    a.send('intent', { dir: null, seq: 5 });
+    await ia.next<StateMessage>('state', (m) => m.acks[0] === 5);
+    a.send('intent', { dir: 'right', seq: 5 }); // même seq : ignoré
+    a.send('intent', { dir: 'right', seq: 3 }); // plus ancien : ignoré
+    a.send('intent', { dir: 'right', seq: 6.5 }); // non entier : ignoré
+    a.send('intent', { dir: 'right' }); // sans seq : ignoré
+    const x0 = (await ia.next<StateMessage>('state')).state.players[0]!.x;
+    for (let i = 0; i < 6; i++) {
+      const m = await ia.next<StateMessage>('state');
+      expect(m.acks[0]).toBe(5);
+      expect(m.state.players[0]!.x).toBe(x0);
+    }
+  });
+
+  it("une direction inconnue ('nord') est ignorée", async () => {
+    const { a, ia } = await startedCoop();
+    await ia.next<StateMessage>('state');
+    a.send('intent', { dir: 'nord', seq: 1 });
+    for (let i = 0; i < 4; i++) expect((await ia.next<StateMessage>('state')).acks[0]).toBe(0);
   });
 
   it('J2 se déconnecte pendant coop/001 → fantôme puis notEnoughPlayers', async () => {

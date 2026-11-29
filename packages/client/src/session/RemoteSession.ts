@@ -15,6 +15,8 @@ export class RemoteSession implements Session {
   private current: GameState;
   /** Dernière direction envoyée (undefined : rien envoyé encore). */
   private sentDir: Dir | null | undefined = undefined;
+  /** Dernier numéro d'intention envoyé (une session = un niveau : repart de 0 à chaque 'level'). */
+  private seq = 0;
   private readonly listeners = new Set<ChangeListener>();
   private readonly offState: () => void;
 
@@ -42,7 +44,7 @@ export class RemoteSession implements Session {
   setIntent(dir: Dir | null): void {
     if (this.spectator || dir === this.sentDir) return;
     this.sentDir = dir;
-    const msg: IntentMessage = { dir };
+    const msg: IntentMessage = { dir, seq: ++this.seq };
     this.room.send('intent', msg);
   }
 

@@ -54,11 +54,21 @@ describe('RemoteSession', () => {
     s.setIntent('up');
     s.setIntent('up');
     expect(room.send).toHaveBeenCalledTimes(1);
-    expect(room.send).toHaveBeenCalledWith('intent', { dir: 'up' });
+    expect(room.send).toHaveBeenCalledWith('intent', { dir: 'up', seq: 1 });
     s.setIntent(null);
-    expect(room.send).toHaveBeenLastCalledWith('intent', { dir: null });
+    expect(room.send).toHaveBeenLastCalledWith('intent', { dir: null, seq: 2 });
     s.setIntent(null);
     expect(room.send).toHaveBeenCalledTimes(2);
+  });
+
+  it("les intentions envoyées portent des seq croissants", () => {
+    const { room } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2);
+    s.setIntent('left');
+    s.setIntent('downRight');
+    s.setIntent(null);
+    const seqs = room.send.mock.calls.map((c) => (c[1] as { seq: number }).seq);
+    expect(seqs).toEqual([1, 2, 3]);
   });
 
   it("restart() envoie 'restartVote'", () => {

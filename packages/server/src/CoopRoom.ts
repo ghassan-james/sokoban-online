@@ -86,6 +86,16 @@ interface Game {
   held: (Dir | null)[];
   /** Dernière direction reçue, gardée jusqu'au prochain tick où le joueur peut bouger. */
   pending: (Dir | null)[];
+  /** `seq` du dernier message d'intention accepté, par joueur (0 : aucun). */
+  lastSeq: number[];
+  /** `seq` du message qui a posé la direction en attente (`pending`). */
+  pendingSeq: number[];
+  /**
+   * Accusés envoyés dans chaque 'state' : seq du dernier message pris en compte par un tick
+   * complet. Un message reçu avant un tick y est acquitté, sauf une direction en attente que la
+   * recharge empêche de consommer : alors on n'acquitte que `pendingSeq - 1`. Jamais décroissant.
+   */
+  acks: number[];
   /** sessionId des votants pour le redémarrage. */
   votes: Set<string>;
 }
@@ -239,10 +249,17 @@ export class CoopRoom extends Room {
     if (!game || !isRecord(msg)) return;
     const dir = msg.dir;
     if (dir !== null && !(typeof dir === 'string' && (DIRS as readonly string[]).includes(dir))) return;
+    const seq = msg.seq;
+    if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1) return;
     const gameIndex = game.gameSlots.indexOf(this.slotIndexOf(client));
     if (gameIndex < 0) return;
+    if (seq <= game.lastSeq[gameIndex]!) return;
+    game.lastSeq[gameIndex] = seq;
     game.held[gameIndex] = dir as Dir | null;
-    if (dir !== null) game.pending[gameIndex] = dir as Dir;
+    if (dir !== null) {
+      game.pending[gameIndex] = dir as Dir;
+      game.pendingSeq[gameIndex] = seq;
+    }
   }
 
   private handleRestartVote(client: Client): void {
@@ -273,6 +290,9 @@ export class CoopRoom extends Room {
       gameSlots,
       held: gameSlots.map(() => null),
       pending: gameSlots.map(() => null),
+      lastSeq: gameSlots.map(() => 0),
+      pendingSeq: gameSlots.map(() => 0),
+      acks: gameSlots.map(() => 0),
       votes: new Set(),
     };
     this.phase = 'playing';
@@ -300,7 +320,11 @@ export class CoopRoom extends Room {
     });
     const { state, events } = step(game.level, game.state, intents);
     game.state = state;
-    const msg: StateMessage = { state, events };
+    game.acks = game.acks.map((prev, i) => {
+      const waiting = game.pending[i] !== null; // direction non consommée (recharge en cours)
+      return Math.max(prev, waiting ? game.pendingSeq[i]! - 1 : game.lastSeq[i]!);
+    });
+    const msg: StateMessage = { state, events, acks: [...game.acks] };
     this.broadcast('state', msg);
 
     if (state.status !== 'playing') {
@@ -385,6 +409,7 @@ export class CoopRoom extends Room {
     if (gameIndex < 0) return;
     game.held[gameIndex] = null;
     game.pending[gameIndex] = null;
+    game.acks[gameIndex] = game.lastSeq[gameIndex]!;
     game.state = {
       ...game.state,
       players: game.state.players.map((p) => (p.id === gameIndex ? { ...p, alive: false } : p)),

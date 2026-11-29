@@ -43,6 +43,11 @@ export interface ChooseLevelMessage {
 export type StartMessage = Record<string, never>;
 export interface IntentMessage {
   dir: Dir | null;
+  /**
+   * Numéro de l'intention : entier >= 1, strictement croissant par client (repart de 1 à chaque
+   * message 'level'). Le serveur ignore tout message dont le `seq` n'est pas supérieur au dernier reçu.
+   */
+  seq: number;
 }
 export type RestartVoteMessage = Record<string, never>;
 
@@ -77,6 +82,15 @@ export interface LevelMessage {
 export interface StateMessage {
   state: GameState;
   events: GameEvent[];
+  /**
+   * `acks[i]` = plus grand `seq` du joueur i dont l'effet est pris en compte par l'état envoyé
+   * (0 si aucun). Règle exacte : un message reçu entre deux ticks est acquitté au tick suivant,
+   * sauf si une direction non nulle en attente n'a pas pu être consommée (recharge en cours) :
+   * tant qu'elle attend, `acks[i]` reste à `seq - 1` de cette direction. Ne décroît jamais ;
+   * remis à 0 à chaque (re)démarrage de niveau. Un client peut donc rejouer localement
+   * les intentions de `seq > acks[i]`.
+   */
+  acks: number[];
 }
 
 export interface VotesMessage {
