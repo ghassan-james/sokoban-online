@@ -1,5 +1,7 @@
 // Fin de partie en ligne : ce que montre la boîte de dialogue (sans Phaser, testable).
 
+import { ERRORS } from '@sokoban/core';
+
 export type EndAction = 'start' | 'lobby';
 
 export interface EndChoicesInput {
@@ -36,4 +38,20 @@ export function endChoices({ result, isHost, isSpectator, isLastLevel }: EndChoi
       { label: 'Choisir un niveau', action: 'lobby' },
     ],
   };
+}
+
+/**
+ * Erreur reçue hors de la boîte de fin à ignorer : « Partie déjà en cours » répond à un
+ * 'start' en trop envoyé depuis la boîte de fin de la partie précédente.
+ */
+export function ignoreOnlineError(message: string, ended: boolean): boolean {
+  return !ended && message === ERRORS.gameInProgress;
+}
+
+/**
+ * Le refus affiché dans la boîte de fin reste-t-il valable à la réception d'un 'lobby' ?
+ * Oui tant que le nombre de joueurs connectés n'a pas changé depuis le refus.
+ */
+export function keepEndError(playersAtError: number | null, playersNow: number): boolean {
+  return playersAtError !== null && playersAtError === playersNow;
 }

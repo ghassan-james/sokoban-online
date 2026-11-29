@@ -14,11 +14,11 @@ import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
 import { BoardView } from '../render/BoardView';
 import { loadSave, recordWin, writeSave } from '../save';
-import { endChoices } from '../session/endChoices';
+import { endChoices, ignoreOnlineError, keepEndError } from '../session/endChoices';
 import { gateIntent } from '../session/intentGate';
 import { LocalSession } from '../session/LocalSession';
 import { RemoteSession } from '../session/RemoteSession';
-import { gamePlayerNames, type RoomLink } from '../session/RoomLink';
+import { gamePlayerNames, lobbyOrder, type RoomLink } from '../session/RoomLink';
 import type { Session } from '../session/Session';
 import { BACKGROUND_KEY } from '../themes';
 import { createButton, Dialog, FONT } from '../ui/Dialog';
@@ -54,6 +54,10 @@ export class GameScene extends Phaser.Scene {
   private ended: 'won' | 'lost' | null = null;
   /** Dernier refus du serveur pendant la boîte de fin (ex. plus assez de joueurs pour relancer). */
   private endError: string | null = null;
+  /** Joueurs connectés au moment de ce refus (il est effacé dès que ce nombre change). */
+  private endErrorPlayers: number | null = null;
+  /** 'start' déjà envoyé depuis la boîte de fin (un double clic n'en renvoie pas un second). */
+  private startRequested = false;
   /** Changement de scène déjà demandé (les messages suivants sont ignorés). */
   private leaving = false;
   private firstSync = false;
@@ -71,6 +75,8 @@ export class GameScene extends Phaser.Scene {
     this.dialogKind = null;
     this.ended = null;
     this.endError = null;
+    this.endErrorPlayers = null;
+    this.startRequested = false;
     this.leaving = false;
     this.firstSync = !!data.online;
     this.onlineOffs = [];
@@ -182,20 +188,39 @@ export class GameScene extends Phaser.Scene {
       link.onMessage('level', (msg: LevelMessage) => this.restartWith(msg)),
       // En fin de partie, le 'lobby' annonce la salle d'après-partie : on reste sur la boîte
       // de fin (l'hôte a pu changer), sinon (joueurs partis…) on retourne à la salle.
-      link.onMessage('lobby', () => (this.ended ? this.showEndDialog() : this.backToLobby())),
+      link.onMessage('lobby', () => (this.ended ? this.onEndLobby() : this.backToLobby())),
       link.onMessage('votes', (msg: VotesMessage) => this.showVotes(msg)),
       link.onMessage('notEnoughPlayers', () => this.setNotice('Pas assez de joueurs — on recommence', DANGER)),
-      link.onMessage('error', (msg: ErrorMessage) => {
-        if (this.ended) {
-          this.endError = msg.message;
-          this.showEndDialog();
-        } else this.setNotice(msg.message, DANGER, 4000);
-      }),
+      link.onMessage('error', (msg: ErrorMessage) => this.onError(msg)),
       link.onConnection((up) =>
         up ? this.setNotice('Reconnecté', '#ffffff', 2000) : this.setNotice('Connexion perdue, reconnexion…', DANGER),
       ),
       link.onClosed(() => this.toMenu(CONNECTION_LOST)),
     );
+  }
+
+  private onError(msg: ErrorMessage): void {
+    if (ignoreOnlineError(msg.message, !!this.ended)) return;
+    if (!this.ended) return this.setNotice(msg.message, DANGER, 4000);
+    // Relance refusée : l'hôte peut réessayer.
+    this.startRequested = false;
+    this.endError = msg.message;
+    this.endErrorPlayers = this.connectedCount();
+    this.showEndDialog();
+  }
+
+  /** 'lobby' pendant la boîte de fin : un refus devenu caduc (joueur arrivé ou parti) est effacé. */
+  private onEndLobby(): void {
+    if (this.endError && !keepEndError(this.endErrorPlayers, this.connectedCount())) {
+      this.endError = null;
+      this.endErrorPlayers = null;
+    }
+    this.showEndDialog();
+  }
+
+  private connectedCount(): number {
+    const lobby = this.online?.link.lobby;
+    return lobby ? lobbyOrder(lobby).length : 0;
   }
 
   /** Bandeau sous la barre du haut ; sans durée, il reste jusqu'au suivant. */
@@ -265,7 +290,10 @@ export class GameScene extends Phaser.Scene {
 
   /** L'hôte relance : le serveur répond par un 'level' (→ restartWith) ou par une erreur. */
   private requestNextGame(): void {
+    if (this.startRequested) return;
+    this.startRequested = true;
     this.endError = null;
+    this.endErrorPlayers = null;
     this.online?.link.send('start', {});
   }
 

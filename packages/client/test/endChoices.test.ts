@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { endChoices } from '../src/session/endChoices';
+import { ERRORS } from '@sokoban/core';
+import { endChoices, ignoreOnlineError, keepEndError } from '../src/session/endChoices';
 
 describe('endChoices', () => {
   it('victoire, hôte : Niveau suivant puis Choisir un niveau', () => {
@@ -41,5 +42,28 @@ describe('endChoices', () => {
     const c = endChoices({ result: 'won', isHost: true, isSpectator: true, isLastLevel: false });
     expect(c.message).toBe("En attente de l'hôte…");
     expect(c.buttons).toEqual([{ label: 'Voir la salle', action: 'lobby' }]);
+  });
+});
+
+describe('ignoreOnlineError', () => {
+  it('ignore « Partie déjà en cours » une fois la nouvelle partie lancée (double clic)', () => {
+    expect(ignoreOnlineError(ERRORS.gameInProgress, false)).toBe(true);
+  });
+
+  it('garde les autres erreurs, et toutes celles reçues sur la boîte de fin', () => {
+    expect(ignoreOnlineError(ERRORS.notEnoughToStart, false)).toBe(false);
+    expect(ignoreOnlineError(ERRORS.gameInProgress, true)).toBe(false);
+  });
+});
+
+describe('keepEndError', () => {
+  it('garde le refus tant que le nombre de joueurs connectés est le même', () => {
+    expect(keepEndError(1, 1)).toBe(true);
+  });
+
+  it('efface le refus quand un joueur arrive ou part, ou sans refus', () => {
+    expect(keepEndError(1, 2)).toBe(false);
+    expect(keepEndError(2, 1)).toBe(false);
+    expect(keepEndError(null, 2)).toBe(false);
   });
 });
