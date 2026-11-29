@@ -1,0 +1,11 @@
+name: Coop 2 — Chacun sa caisse
+world: classique
+---
+#########
+#.  2  .#
+#   @   #
+# $ A $ #
+#       #
+#3     4#
+#   .   #
+#########

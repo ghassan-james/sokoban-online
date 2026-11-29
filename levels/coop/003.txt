@@ -1,0 +1,12 @@
+name: Coop 3 — Jamais deux sans trois
+world: classique
+---
+#########
+#   3   #
+#   2   #
+#   @   #
+#   B   #
+#       #
+#      .#
+#4      #
+#########

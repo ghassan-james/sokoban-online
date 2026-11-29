@@ -1,0 +1,11 @@
+name: Coop 1 — À deux, c'est mieux
+world: classique
+---
+########
+#@    2#
+# #  # #
+#  A   #
+#      #
+## . ###
+#3    4#
+########

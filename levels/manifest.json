@@ -141,5 +141,9 @@
     "main/139.txt",
     "main/140.txt"
   ],
-  "coop": []
+  "coop": [
+    "coop/001.txt",
+    "coop/002.txt",
+    "coop/003.txt"
+  ]
 }
