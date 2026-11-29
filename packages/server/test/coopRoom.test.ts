@@ -11,7 +11,7 @@ import {
   type VotesMessage,
 } from '@sokoban/core';
 import { createGameServer } from '../src/app';
-import { CoopRoom } from '../src/CoopRoom';
+import { CoopRoom, pickGameSlots } from '../src/CoopRoom';
 import { generateRoomCode } from '../src/roomCode';
 
 // --- Boîte de réception : mémorise tous les messages d'une connexion ---------
@@ -260,5 +260,48 @@ describe('CoopRoom', () => {
     expect(lobby.hostIndex).toBe(1);
     b.send('chooseLevel', { levelId: 'coop/002' });
     await ib.next<LobbyMessage>('lobby', (m) => m.levelId === 'coop/002');
+  });
+});
+
+describe('pickGameSlots', () => {
+  it('garde un joueur par départ, le surplus devient spectateur', () => {
+    expect(pickGameSlots([0, 1, 3], 4)).toEqual({ players: [0, 1, 3], spectators: [] });
+    expect(pickGameSlots([0, 1, 2, 3], 2)).toEqual({ players: [0, 1], spectators: [2, 3] });
+    expect(pickGameSlots([2], 1)).toEqual({ players: [2], spectators: [] });
+    expect(pickGameSlots([], 4)).toEqual({ players: [], spectators: [] });
+  });
+});
+
+describe('CoopRoom à 3', () => {
+  it('C revient après un redémarrage sans lui → level spectateur (-1) puis states', async () => {
+    const { room: a, box: ia } = await createRoom({ size: 3, name: 'Alice', unlockedMain: 0 });
+    await ia.next('lobby');
+    const { room: b, box: ib } = await joinRoom(a.roomId, 'Bob');
+    const { room: c, box: ic } = await joinRoom(a.roomId, 'Carol');
+    await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 3);
+    a.send('start', {}); // coop/001 par défaut
+    expect(await ic.next<LevelMessage>('level')).toEqual({ levelId: 'coop/001', playerCount: 3, yourIndex: 2 });
+
+    // Coupure de C sans reconnexion automatique : on se reconnectera à la main plus tard.
+    c.reconnection.enabled = false;
+    const token = c.reconnectionToken;
+    void c.leave(false);
+    await ia.next<StateMessage>('state', (m) => m.state.players[2]!.alive === false);
+
+    // A et B (seuls connectés) votent : redémarrage à deux, sans C.
+    a.send('restartVote', {});
+    b.send('restartVote', {});
+    expect(await ia.next<LevelMessage>('level', (m) => m.playerCount === 2)).toEqual({
+      levelId: 'coop/001',
+      playerCount: 2,
+      yourIndex: 0,
+    });
+    await ib.next<LevelMessage>('level', (m) => m.playerCount === 2);
+
+    const c2 = await colyseus.sdk.reconnect(token);
+    const ic2 = inbox(c2);
+    expect(await ic2.next<LevelMessage>('level')).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: -1 });
+    const s = await ic2.next<StateMessage>('state');
+    expect(s.state.players).toHaveLength(2);
   });
 });

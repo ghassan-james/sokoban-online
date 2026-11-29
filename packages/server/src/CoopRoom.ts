@@ -35,6 +35,17 @@ const usedCodes = new Set<string>();
 const DIRS: readonly Dir[] = ['up', 'down', 'left', 'right'];
 const DEFAULT_LEVEL = 'coop/001';
 const MIN_PLAYERS = 2;
+/** Nombre de niveaux principaux (borne haute de unlockedMain). */
+const MAX_MAIN_LEVELS = 140;
+
+/**
+ * Répartit les emplacements connectés (ordre croissant) entre joueurs de la partie
+ * (au plus `starts`, un par départ du niveau) et spectateurs (le surplus).
+ */
+export function pickGameSlots(connected: readonly number[], starts: number): { players: number[]; spectators: number[] } {
+  const n = Math.max(0, Math.min(connected.length, starts, 4));
+  return { players: connected.slice(0, n), spectators: connected.slice(n) };
+}
 
 type Phase = 'lobby' | 'playing' | 'restarting';
 
@@ -89,7 +100,7 @@ export class CoopRoom extends Room {
     this.maxClients = size;
     const unlocked = o.unlockedMain;
     this.unlockedMain =
-      typeof unlocked === 'number' && Number.isFinite(unlocked) ? Math.max(0, Math.floor(unlocked)) : 0;
+      typeof unlocked === 'number' && Number.isFinite(unlocked) ? Math.min(MAX_MAIN_LEVELS, Math.max(0, Math.floor(unlocked))) : 0;
     this.slots = Array.from({ length: size }, () => null);
 
     let code: string;
@@ -140,14 +151,16 @@ export class CoopRoom extends Room {
       this.broadcastLobby();
       return;
     }
-    // Il regarde la partie en cours en fantôme, et reprend sa place au prochain redémarrage.
+    // Il regarde la partie en cours (en fantôme, ou en spectateur s'il n'y participe pas)
+    // et reprend sa place au prochain redémarrage.
     const game = this.game;
     if (game) {
-      const gameIndex = game.gameSlots.indexOf(index);
-      if (gameIndex >= 0) {
-        const msg: LevelMessage = { levelId: this.levelId, playerCount: game.state.playerCount, yourIndex: gameIndex };
-        client.send('level', msg);
-      }
+      const msg: LevelMessage = {
+        levelId: this.levelId,
+        playerCount: game.state.playerCount,
+        yourIndex: game.gameSlots.indexOf(index), // -1 = spectateur
+      };
+      client.send('level', msg);
     }
   }
 
@@ -224,7 +237,11 @@ export class CoopRoom extends Room {
   /** (Re)lance le niveau choisi avec tous les joueurs connectés. */
   private startGame(): void {
     const level = getLevels().get(this.levelId)!;
-    const gameSlots = this.connectedSlots();
+    const { players: gameSlots, spectators } = pickGameSlots(this.connectedSlots(), level.starts.length);
+    if (gameSlots.length < 1) {
+      this.backToLobby();
+      return;
+    }
     const playerCount = gameSlots.length as 1 | 2 | 3 | 4;
     this.game = {
       level,
@@ -239,7 +256,11 @@ export class CoopRoom extends Room {
       const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex };
       this.slots[slotIndex]!.client.send('level', msg);
     });
-    this.setTimestep(() => this.tick(), TICK_MS);
+    for (const slotIndex of spectators) {
+      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex: -1 };
+      this.slots[slotIndex]!.client.send('level', msg);
+    }
+    this.setTimestep(() => this.guarded('tick', () => this.tick()), TICK_MS);
   }
 
   private tick(): void {
@@ -265,7 +286,7 @@ export class CoopRoom extends Room {
       this.broadcast('notEnoughPlayers', {});
       this.restartTimer = setTimeout(() => {
         this.restartTimer = null;
-        this.restart();
+        this.guarded('restart', () => this.restart());
       }, CoopRoom.restartDelayMs);
     }
   }
@@ -303,6 +324,23 @@ export class CoopRoom extends Room {
     const msg: VotesMessage = { count: game.votes.size, needed };
     this.broadcast('votes', msg);
     if (connected > 0 && game.votes.size >= needed) this.restart();
+  }
+
+  /**
+   * Exécute un rappel de minuterie sans jamais laisser filer d'exception (elle tuerait
+   * tout le processus, donc toutes les salles) : on journalise et on revient en salle.
+   */
+  private guarded(what: string, fn: () => void): void {
+    try {
+      fn();
+    } catch (err) {
+      console.error(`[CoopRoom ${this.roomId}] erreur pendant ${what}, retour en salle :`, err);
+      try {
+        this.backToLobby();
+      } catch (err2) {
+        console.error(`[CoopRoom ${this.roomId}] retour en salle impossible :`, err2);
+      }
+    }
   }
 
   /** Le joueur de cet emplacement devient un fantôme (il n'occupe plus de case). */

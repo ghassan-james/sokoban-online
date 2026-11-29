@@ -66,7 +66,7 @@ export interface LobbyMessage {
 export interface LevelMessage {
   levelId: string;
   playerCount: number;
-  /** Index du joueur local dans `GameState.players`. */
+  /** Index du joueur local dans `GameState.players`, ou -1 s'il est spectateur (hors de la partie). */
   yourIndex: number;
 }
 
@@ -98,6 +98,7 @@ export const ERRORS = {
   gameInProgress: 'Partie déjà en cours',
   roomFullOrInProgress: 'Salle pleine ou partie déjà en cours',
   roomNotFound: 'Salle introuvable',
+  connectionFailed: 'Connexion au serveur impossible',
   invalidOptions: 'Options de salle invalides',
 } as const;
 
@@ -105,12 +106,13 @@ export const ERRORS = {
  * Traduit l'erreur d'un `joinById` raté en message français.
  * Le matchmaker Colyseus répond « room "X" not found » pour une salle inexistante et
  * « room "X" is locked » pour une salle pleine ou en partie (les deux sont verrouillées) ;
- * les refus émis par la salle elle-même sont déjà en français et sont repris tels quels.
+ * les refus émis par la salle elle-même sont déjà en français et sont repris tels quels ;
+ * toute autre erreur (serveur injoignable, réseau coupé…) devient « Connexion au serveur impossible ».
  */
 export function joinErrorMessage(message: string): string {
   if (/not found/i.test(message)) return ERRORS.roomNotFound;
   if (/is locked/i.test(message)) return ERRORS.roomFullOrInProgress;
   if (/already full/i.test(message)) return ERRORS.roomFull;
   if ((Object.values(ERRORS) as string[]).includes(message)) return message;
-  return ERRORS.roomNotFound;
+  return ERRORS.connectionFailed;
 }
