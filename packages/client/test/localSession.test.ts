@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { parseLevel } from '@sokoban/core';
+import { parseLevel, TICK_MS, WALK_TICKS } from '@sokoban/core';
 import { LocalSession } from '../src/session/LocalSession';
 
 // Couloir : le joueur part à gauche, une caisse plus loin, l'objectif au bout.
@@ -11,9 +11,9 @@ const level = parseLevel(
 describe('LocalSession', () => {
   it('exécute un tick toutes les TICK_MS', () => {
     const s = new LocalSession(level, 180);
-    s.update(250);
+    s.update(TICK_MS * 2.5);
     expect(s.state.tick).toBe(2);
-    s.update(50); // 300 ms au total
+    s.update(TICK_MS / 2); // 3 ticks pile au total
     expect(s.state.tick).toBe(3);
   });
 
@@ -40,21 +40,21 @@ describe('LocalSession', () => {
   it('garde l’intention collante pendant le temps de recharge', () => {
     const s = new LocalSession(level, 180);
     s.setIntent('right');
-    s.update(100); // bouge : x = 2, recharge
+    s.update(TICK_MS); // bouge : x = 2, recharge de WALK_TICKS
     s.setIntent(null);
     s.setIntent('right');
     s.setIntent(null);
-    s.update(100); // en recharge : pas de déplacement
+    s.update(TICK_MS * (WALK_TICKS - 1)); // en recharge : pas de déplacement
     expect(s.state.players[0]!.x).toBe(2);
-    s.update(100); // recharge finie : l'intention mémorisée est utilisée
+    s.update(TICK_MS); // recharge finie : l'intention mémorisée est utilisée
     expect(s.state.players[0]!.x).toBe(3);
   });
 
   it('suit la touche maintenue', () => {
     const s = new LocalSession(level, 180);
     s.setIntent('right');
-    s.update(100); // x = 2
-    s.update(200); // recharge de 2 ticks puis x = 3
+    s.update(TICK_MS); // x = 2
+    s.update(TICK_MS * WALK_TICKS); // recharge puis x = 3
     expect(s.state.players[0]!.x).toBe(3);
   });
 
@@ -70,19 +70,19 @@ describe('LocalSession', () => {
   });
 
   it('utilise la durée passée quand le niveau n’en impose pas', () => {
-    expect(new LocalSession(level, 30).state.ticksLeft).toBe(300);
+    expect(new LocalSession(level, 30).state.ticksLeft).toBe((30 * 1000) / TICK_MS);
     const timed = parseLevel(
       'test/chrono',
       ['name: C', 'world: classique', 'time: 60', '---', '#####', '#@$.#', '#####'].join('\n'),
     );
-    expect(new LocalSession(timed, 30).state.ticksLeft).toBe(600);
+    expect(new LocalSession(timed, 30).state.ticksLeft).toBe((60 * 1000) / TICK_MS);
   });
 
   it('appelle onChange une fois par tick, plus du tout après désabonnement', () => {
     const s = new LocalSession(level, 180);
     const cb = vi.fn();
     const off = s.onChange(cb);
-    s.update(250);
+    s.update(TICK_MS * 2.5);
     expect(cb).toHaveBeenCalledTimes(2);
     expect(cb.mock.calls[1]![0]).toBe(s.state);
     expect(Array.isArray(cb.mock.calls[1]![1])).toBe(true);
@@ -94,7 +94,7 @@ describe('LocalSession', () => {
   it('ne fait plus avancer le temps une fois la partie finie', () => {
     const s = new LocalSession(level, 180);
     s.setIntent('right');
-    for (let i = 0; i < 10; i++) s.update(100); // pousse la caisse sur l'objectif
+    for (let i = 0; i < 20; i++) s.update(TICK_MS * 2); // pousse la caisse sur l'objectif
     expect(s.state.status).toBe('won');
     const tick = s.state.tick;
     s.update(1000);

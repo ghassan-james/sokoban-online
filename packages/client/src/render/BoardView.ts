@@ -3,8 +3,8 @@
 // sync() suit l'état du jeu et anime les déplacements.
 
 import * as Phaser from 'phaser';
-import { isBoxOnGoal, MOVE_COOLDOWN_TICKS, terrainAt, TICK_MS } from '@sokoban/core';
-import type { Dir, GameState, LevelDef } from '@sokoban/core';
+import { isBoxOnGoal, terrainAt, TICK_MS, WALK_TICKS } from '@sokoban/core';
+import type { Dir, GameState, LevelDef, OrthoDir } from '@sokoban/core';
 import type { BoardLayout } from '../layout';
 import { floorIndex, SPRITES, themeFor, wallVariant } from '../themes';
 import type { Theme } from '../themes';
@@ -12,13 +12,23 @@ import type { Theme } from '../themes';
 /** Teintes des joueurs 2 à 4 (le joueur 1 garde ses couleurs). */
 export const PLAYER_TINTS = [0xffffff, 0x4fc3ff, 0x7cff6b, 0xffd15c] as const;
 
-const MOVE_MS = TICK_MS * MOVE_COOLDOWN_TICKS;
+// Durée provisoire d'un pas animé (les délais par mouvement arrivent avec la Task 4).
+const MOVE_MS = TICK_MS * WALK_TICKS;
 
-const FACING_SPRITE: Record<Dir, string> = {
+const ORTHO_SPRITE: Record<OrthoDir, string> = {
   up: SPRITES.playerUp,
   down: SPRITES.playerDown,
   left: SPRITES.playerLeft,
   right: SPRITES.playerRight,
+};
+
+/** Une diagonale prend l'image de sa composante horizontale. */
+const FACING_SPRITE: Record<Dir, string> = {
+  ...ORTHO_SPRITE,
+  upLeft: ORTHO_SPRITE.left,
+  downLeft: ORTHO_SPRITE.left,
+  upRight: ORTHO_SPRITE.right,
+  downRight: ORTHO_SPRITE.right,
 };
 
 const DEPTH = { frame: 0, floor: 1, goal: 2, wall: 3, box: 4, player: 5, label: 6 } as const;

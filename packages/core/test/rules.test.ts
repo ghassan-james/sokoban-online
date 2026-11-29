@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   canStillWin,
   createState,
+  DIAGONAL_TICKS,
+  DIRS,
   effectiveWeight,
   isBoxOnGoal,
+  isDiagonal,
   parseLevel,
+  PUSH_TICKS,
   step,
+  TICK_MS,
+  WALK_TICKS,
 } from '@sokoban/core';
 import type { Dir, GameEvent, GameState, LevelDef } from '@sokoban/core';
 
@@ -29,13 +35,13 @@ describe('createState', () => {
     const l = lvl('######\n#@2$.#\n######');
     const s = createState(l, 2, 60);
     expect(s.tick).toBe(0);
-    expect(s.ticksLeft).toBe(600);
+    expect(s.ticksLeft).toBe(1200);
     expect(s.status).toBe('playing');
     expect(s.playerCount).toBe(2);
     expect(s.boxes).toEqual([{ id: 0, x: 3, y: 1, weight: 1 }]);
     expect(s.players).toEqual([
-      { id: 0, x: 1, y: 1, alive: true, facing: 'down', cooldown: 0 },
-      { id: 1, x: 2, y: 1, alive: true, facing: 'down', cooldown: 0 },
+      { id: 0, x: 1, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null },
+      { id: 1, x: 2, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null },
     ]);
   });
 
@@ -51,12 +57,14 @@ describe('step - solo', () => {
     let r = step(l, createState(l, 1, 60), ['right']);
     expect(r.state.players[0]!.x).toBe(2);
     expect(r.events).toEqual([{ type: 'moved', player: 0 }]);
-    r = step(l, r.state, ['right']);
-    expect(r.state.players[0]!.x).toBe(2);
-    expect(r.events).toEqual([]);
+    for (let i = 0; i < WALK_TICKS - 1; i++) {
+      r = step(l, r.state, ['right']);
+      expect(r.state.players[0]!.x).toBe(2);
+      expect(r.events).toEqual([]);
+    }
     r = step(l, r.state, ['right']);
     expect(r.state.players[0]!.x).toBe(3);
-    expect(r.state.tick).toBe(3);
+    expect(r.state.tick).toBe(WALK_TICKS + 1);
   });
 
   it('wall blocks and turns player', () => {
@@ -109,11 +117,12 @@ describe('step - solo', () => {
     expect(r2.events).toEqual([]);
   });
 
-  it('timer', () => {
+  it('timer at 20 ticks per second', () => {
+    expect(TICK_MS).toBe(50);
     const l = lvl('######\n#@$ .#\n######');
     const s = createState(l, 1, 1);
-    expect(s.ticksLeft).toBe(10);
-    const nine = run(l, s, [null], 9);
+    expect(s.ticksLeft).toBe(20);
+    const nine = run(l, s, [null], 19);
     expect(nine.state.status).toBe('playing');
     expect(nine.state.ticksLeft).toBe(1);
     const ten = step(l, nine.state, [null]);
@@ -123,7 +132,7 @@ describe('step - solo', () => {
 
     // Victoire au tick où ticksLeft atteindrait 0 : gagné.
     const l2 = lvl('#####\n#@$.#\n#####');
-    const before = run(l2, createState(l2, 1, 1), [null], 9).state;
+    const before = run(l2, createState(l2, 1, 1), [null], 19).state;
     expect(before.ticksLeft).toBe(1);
     const win = step(l2, before, ['right']);
     expect(win.state.status).toBe('won');
@@ -172,7 +181,8 @@ describe('step - coop', () => {
     const r = step(l, createState(l, 2, 60), ['right', null]);
     expect(pos(r.state, 0)).toEqual({ x: 2, y: 1 });
     expect(pos(r.state, 1)).toEqual({ x: 3, y: 1 });
-    expect(r.state.players[1]!.cooldown).toBe(2);
+    expect(r.state.players[1]!.cooldown).toBe(4);
+    expect(r.state.players[1]!.lastMove).toBe('push');
     expect(r.state.players[1]!.facing).toBe('down');
     expect(r.events).toEqual([
       { type: 'moved', player: 0 },
@@ -313,6 +323,172 @@ describe('step - coop', () => {
     expect(rd.state.boxes).toEqual(rc.state.boxes);
     expect(pos(rd.state, 0)).toEqual(pos(rc.state, 1));
     expect(pos(rd.state, 1)).toEqual(pos(rc.state, 0));
+  });
+});
+
+describe('step - 8 directions', () => {
+  const open5 = '#######\n#@    #\n#     #\n#     #\n#$.   #\n#######';
+
+  it('exposes the 8 directions and the delays', () => {
+    expect(DIRS).toEqual(['up', 'down', 'left', 'right', 'upLeft', 'upRight', 'downLeft', 'downRight']);
+    expect(DIRS.filter(isDiagonal)).toEqual(['upLeft', 'upRight', 'downLeft', 'downRight']);
+    expect(WALK_TICKS).toBe(3);
+    expect(DIAGONAL_TICKS).toBe(4);
+    expect(PUSH_TICKS).toBe(4);
+  });
+
+  it('diagonal walk', () => {
+    const l = lvl(open5);
+    const r = step(l, createState(l, 1, 60), ['downRight']);
+    const p = r.state.players[0]!;
+    expect(pos(r.state, 0)).toEqual({ x: 2, y: 2 });
+    expect(p.lastMove).toBe('diagonal');
+    expect(p.cooldown).toBe(4);
+    expect(p.facing).toBe('downRight');
+    expect(r.events).toEqual([{ type: 'moved', player: 0 }]);
+  });
+
+  it('every diagonal moves by one cell on each axis', () => {
+    const l = lvl('#######\n#     #\n#  @  #\n#     #\n#$.   #\n#######');
+    const expected: Record<string, { x: number; y: number }> = {
+      upLeft: { x: 2, y: 1 },
+      upRight: { x: 4, y: 1 },
+      downLeft: { x: 2, y: 3 },
+      downRight: { x: 4, y: 3 },
+    };
+    for (const d of DIRS.filter(isDiagonal)) {
+      const r = step(l, createState(l, 1, 60), [d]);
+      expect(pos(r.state, 0), d).toEqual(expected[d]);
+    }
+  });
+
+  it('diagonal refused when cutting a corner', () => {
+    // Mur en (2,1), à droite du joueur.
+    const wall = lvl('######\n#@#  #\n#    #\n#$.  #\n######');
+    const r1 = step(wall, createState(wall, 1, 60), ['downRight']);
+    expect(r1.events).toEqual([{ type: 'blocked', player: 0 }]);
+    expect(pos(r1.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(r1.state.players[0]!.cooldown).toBe(0);
+    expect(r1.state.players[0]!.lastMove).toBeNull();
+    expect(r1.state.players[0]!.facing).toBe('downRight');
+    // Caisse en (1,2), sous le joueur.
+    const box = lvl('######\n#@   #\n#$   #\n#  . #\n######');
+    const r2 = step(box, createState(box, 1, 60), ['downRight']);
+    expect(r2.events).toEqual([{ type: 'blocked', player: 0 }]);
+    expect(pos(r2.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(r2.state.boxes[0]).toMatchObject({ x: 1, y: 2 });
+  });
+
+  it('diagonal refused when an orthogonal neighbour holds a player at tick start', () => {
+    const l = lvl('######\n#@2  #\n#    #\n#$.  #\n######');
+    // J2 s'en va pendant ce tick, mais la vérification porte sur l'instantané du début.
+    const r = step(l, createState(l, 2, 60), ['downRight', 'right']);
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(pos(r.state, 1)).toEqual({ x: 3, y: 1 });
+  });
+
+  it('diagonal never pushes', () => {
+    const l = lvl('######\n#@   #\n# $  #\n#   .#\n######');
+    const r = step(l, createState(l, 1, 60), ['downRight']);
+    expect(r.events).toEqual([{ type: 'blocked', player: 0 }]);
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(r.state.boxes[0]).toMatchObject({ x: 2, y: 2 });
+  });
+
+  it('diagonal never pushes an idle teammate', () => {
+    const l = lvl('######\n#@   #\n# 2  #\n#$.  #\n######');
+    const r = step(l, createState(l, 2, 60), ['downRight', null]);
+    expect(r.events).toEqual([{ type: 'blocked', player: 0 }]);
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(pos(r.state, 1)).toEqual({ x: 2, y: 2 });
+  });
+
+  it('diagonal between two diagonal boxes refused', () => {
+    const l = lvl('######\n#@$  #\n#$   #\n#  ..#\n######');
+    const r = step(l, createState(l, 1, 60), ['downRight']);
+    expect(r.events).toEqual([{ type: 'blocked', player: 0 }]);
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 1 });
+  });
+
+  it('walk vs push delays', () => {
+    const walk = lvl(open5);
+    const w = step(walk, createState(walk, 1, 60), ['right']).state.players[0]!;
+    expect(w.cooldown).toBe(3);
+    expect(w.lastMove).toBe('walk');
+
+    const push = lvl('######\n#@$ .#\n######');
+    const p = step(push, createState(push, 1, 60), ['right']).state.players[0]!;
+    expect(p.cooldown).toBe(4);
+    expect(p.lastMove).toBe('push');
+
+    // Chaîne J1→J2 dont la tête pousse J3 immobile : tous en « push ».
+    const team = lvl('#######\n#@23  #\n#$.   #\n#######');
+    const t = step(team, createState(team, 3, 60), ['right', 'right', null]).state;
+    expect(t.players.map((pl) => pl.x)).toEqual([2, 3, 4]);
+    for (const pl of t.players) {
+      expect(pl.cooldown).toBe(4);
+      expect(pl.lastMove).toBe('push');
+    }
+
+    // Chaîne de deux qui pousse une caisse lourde : tous les membres en « push ».
+    const heavy = lvl('########\n#@2A  .#\n########');
+    const h = step(heavy, createState(heavy, 2, 60), ['right', 'right']).state;
+    for (const pl of h.players) {
+      expect(pl.cooldown).toBe(4);
+      expect(pl.lastMove).toBe('push');
+    }
+  });
+
+  it('blocked actor keeps its lastMove', () => {
+    const l = lvl('####\n#@ #\n#$.#\n####');
+    let s = step(l, createState(l, 1, 60), ['right']).state;
+    expect(s.players[0]!.lastMove).toBe('walk');
+    while (s.players[0]!.cooldown > 0) s = step(l, s, [null]).state;
+    const r = step(l, s, ['right']);
+    expect(r.events).toEqual([{ type: 'blocked', player: 0 }]);
+    expect(r.state.players[0]!.lastMove).toBe('walk');
+  });
+
+  it('diagonal conflicts', () => {
+    // J1 (1,1) en downRight → (2,2) ; J2 (2,3) en up → (2,2).
+    const l = lvl('######\n#@   #\n#    #\n# 2  #\n#$.  #\n######');
+    const r = step(l, createState(l, 2, 60), ['downRight', 'up']);
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(pos(r.state, 1)).toEqual({ x: 2, y: 3 });
+    expect(r.events).toEqual([
+      { type: 'blocked', player: 0 },
+      { type: 'blocked', player: 1 },
+    ]);
+  });
+
+  it('diagonal and a pushed box aiming at the same cell both fail', () => {
+    // J2 pousse la caisse de (3,2) vers (2,2) ; J1 vise (2,2) en diagonale.
+    const l = lvl('######\n#@   #\n#  $2#\n#.   #\n######');
+    const r = step(l, createState(l, 2, 60), ['downRight', 'left']);
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(r.state.boxes[0]).toMatchObject({ x: 3, y: 2 });
+    expect(pos(r.state, 1)).toEqual({ x: 4, y: 2 });
+  });
+
+  it('diagonal into a cell occupied at tick start fails even if its occupant leaves', () => {
+    // J2 (2,2) part à droite ; J1 (1,1) vise (2,2) en diagonale : refusé (instantané).
+    const l = lvl('######\n#@   #\n# 2  #\n#$.  #\n######');
+    const r = step(l, createState(l, 2, 60), ['downRight', 'right']);
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(pos(r.state, 1)).toEqual({ x: 3, y: 2 });
+  });
+
+  it('orthogonal mover is still blocked by a teammate leaving diagonally', () => {
+    // J2 (2,2) part en diagonale vers (3,3) ; J1 (1,2) avance vers la droite : refusé
+    // (même règle que « teammate moving another way blocks »).
+    const l = lvl('######\n#    #\n#@2  #\n#    #\n#$.  #\n######');
+    const r = step(l, createState(l, 2, 60), ['right', 'downRight']);
+    expect(pos(r.state, 1)).toEqual({ x: 3, y: 3 });
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 2 });
+    expect(r.events).toEqual([
+      { type: 'blocked', player: 0 },
+      { type: 'moved', player: 1 },
+    ]);
   });
 });
 

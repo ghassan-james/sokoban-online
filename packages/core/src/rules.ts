@@ -3,15 +3,21 @@
 // le serveur multijoueur et le futur solveur exécutent exactement ce code.
 
 import { terrainAt } from './level';
-import { MOVE_COOLDOWN_TICKS, TICK_MS } from './types';
-import type { BoxState, Dir, GameEvent, GameState, GameStatus, LevelDef, PlayerState } from './types';
+import { DIAGONAL_TICKS, isDiagonal, PUSH_TICKS, TICK_MS, WALK_TICKS } from './types';
+import type { BoxState, Dir, GameEvent, GameState, GameStatus, LevelDef, MoveKind, PlayerState } from './types';
 
 const DELTA: Record<Dir, { dx: number; dy: number }> = {
   up: { dx: 0, dy: -1 },
   down: { dx: 0, dy: 1 },
   left: { dx: -1, dy: 0 },
   right: { dx: 1, dy: 0 },
+  upLeft: { dx: -1, dy: -1 },
+  upRight: { dx: 1, dy: -1 },
+  downLeft: { dx: -1, dy: 1 },
+  downRight: { dx: 1, dy: 1 },
 };
+
+const COOLDOWN: Record<MoveKind, number> = { walk: WALK_TICKS, diagonal: DIAGONAL_TICKS, push: PUSH_TICKS };
 
 export function createState(level: LevelDef, playerCount: 1 | 2 | 3 | 4, timeLimitSec: number): GameState {
   if (playerCount > level.starts.length) {
@@ -32,6 +38,7 @@ export function createState(level: LevelDef, playerCount: 1 | 2 | 3 | 4, timeLim
       alive: true,
       facing: 'down' as Dir,
       cooldown: 0,
+      lastMove: null,
     })),
   };
 }
@@ -63,7 +70,10 @@ interface Move {
   toY: number;
 }
 
-/** Une file d'acteurs alignés qui avancent ensemble (members[0] = queue, dernier = tête). */
+/**
+ * Une file d'acteurs alignés qui avancent ensemble (members[0] = queue, dernier = tête).
+ * Un acteur en diagonale forme toujours une chaîne à lui seul, qui ne pousse jamais rien.
+ */
 interface Chain {
   dir: Dir;
   members: number[];
@@ -119,11 +129,18 @@ export function step(
   // --- 3. Chaînes : acteurs de même direction sur des cases consécutives ---
   // Une tête est un acteur sans acteur de même direction juste devant lui ;
   // on remonte ensuite vers l'arrière pour collecter le reste de la chaîne.
+  // Les acteurs en diagonale restent seuls.
   const chains: Chain[] = [];
   const chainOf = new Map<number, Chain>(); // id joueur → sa chaîne
   for (const head of players) {
     const d = actorDir[head.id];
     if (!d) continue;
+    if (isDiagonal(d)) {
+      const chain: Chain = { dir: d, members: [head.id], pushed: null, moves: [], ok: false };
+      chains.push(chain);
+      chainOf.set(head.id, chain);
+      continue;
+    }
     const { dx, dy } = DELTA[d];
     if (actorOn(head.x + dx, head.y + dy, d) !== undefined) continue; // pas la tête
     const members = [head.id];
@@ -148,7 +165,11 @@ export function step(
     const boxId = boxAt.get(cellKey(tx, ty));
     const playerId = playerAt.get(cellKey(tx, ty));
 
-    if (terrainAt(level, tx, ty) === 'wall') {
+    if (isDiagonal(chain.dir)) {
+      // Diagonale : la case visée et ses deux voisines orthogonales (pas de coin coupé)
+      // doivent être libres dans l'instantané du début du tick. Jamais de poussée.
+      chain.ok = isFree(tx, ty) && isFree(tx, head.y) && isFree(head.x, ty);
+    } else if (terrainAt(level, tx, ty) === 'wall') {
       chain.ok = false;
     } else if (boxId !== undefined) {
       // Caisse : assez de pousseurs alignés, et place libre derrière.
@@ -218,12 +239,15 @@ export function step(
   const movedBoxes = new Set<number>();
   for (const c of chains) {
     if (!c.ok) continue;
+    // Toute la chaîne (et le joueur poussé) prend le délai de la poussée.
+    const kind: MoveKind = isDiagonal(c.dir) ? 'diagonal' : c.pushed ? 'push' : 'walk';
     for (const m of c.moves) {
       if (m.kind === 'player') {
         const p = players[m.id]!;
         p.x = m.toX;
         p.y = m.toY;
-        p.cooldown = MOVE_COOLDOWN_TICKS;
+        p.cooldown = COOLDOWN[kind];
+        p.lastMove = kind;
       } else {
         const b = boxes[m.id]!;
         b.x = m.toX;

@@ -10,6 +10,7 @@ import {
   canStillWin,
   COOP_DEFAULT_TIME_LIMIT_SEC,
   createState,
+  DIRS,
   ERRORS,
   MAX_NAME_LENGTH,
   nextLevelId,
@@ -35,7 +36,6 @@ import { generateRoomCode } from './roomCode';
 /** Codes des salles vivantes de ce processus. */
 const usedCodes = new Set<string>();
 
-const DIRS: readonly Dir[] = ['up', 'down', 'left', 'right'];
 const DEFAULT_LEVEL = 'coop/001';
 const MIN_PLAYERS = 2;
 /** Nombre de niveaux principaux (borne haute de unlockedMain). */

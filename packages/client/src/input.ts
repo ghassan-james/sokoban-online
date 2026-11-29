@@ -2,7 +2,7 @@
 // Produit une seule direction « maintenue » (la dernière touche enfoncée l'emporte).
 
 import * as Phaser from 'phaser';
-import type { Dir } from '@sokoban/core';
+import type { Dir, OrthoDir } from '@sokoban/core';
 
 /** Touches par valeur de `KeyboardEvent.key` (indépendant de la disposition). */
 const KEY_DIRS: Record<string, Dir> = {
@@ -26,7 +26,7 @@ const CODE_DIRS: Record<string, Dir> = {
 
 const CAPTURED_KEYS = 'UP,DOWN,LEFT,RIGHT';
 
-const ARROWS: Record<Dir, string> = { up: '▲', down: '▼', left: '◀', right: '▶' };
+const ARROWS: Record<OrthoDir, string> = { up: '▲', down: '▼', left: '◀', right: '▶' };
 
 /** Place réservée à la croix tactile (côté de son carré englobant, marges comprises). */
 export function dpadReserve(viewW: number, viewH: number): number {
@@ -41,7 +41,7 @@ export class InputController {
   /** Directions enfoncées, la plus récente en dernier. */
   private readonly pressed: Dir[] = [];
   private readonly keyboard: Phaser.Input.Keyboard.KeyboardPlugin | null;
-  private readonly dpad: { dir: Dir; button: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text }[] = [];
+  private readonly dpad: { dir: OrthoDir; button: Phaser.GameObjects.Arc; label: Phaser.GameObjects.Text }[] = [];
   readonly touch: boolean;
 
   constructor(
@@ -106,7 +106,7 @@ export class InputController {
 
   private createDpad(): void {
     this.scene.input.addPointer(2);
-    for (const dir of ['up', 'down', 'left', 'right'] as Dir[]) {
+    for (const dir of ['up', 'down', 'left', 'right'] as OrthoDir[]) {
       const button = this.scene.add.circle(0, 0, 10, 0xffffff, 0.18).setStrokeStyle(2, 0xffffff, 0.5);
       button.setDepth(100).setInteractive(new Phaser.Geom.Circle(10, 10, 10), Phaser.Geom.Circle.Contains);
       const label = this.scene.add
@@ -134,7 +134,7 @@ export class InputController {
     const r = dpadRadius(viewW, viewH);
     const cx = viewW - 12 - r * 3;
     const cy = viewH - 12 - r * 3;
-    const offset: Record<Dir, [number, number]> = {
+    const offset: Record<OrthoDir, [number, number]> = {
       up: [0, -2 * r],
       down: [0, 2 * r],
       left: [-2 * r, 0],

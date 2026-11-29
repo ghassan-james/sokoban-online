@@ -3,6 +3,6 @@ import { TICK_MS } from '@sokoban/core';
 
 describe('core smoke', () => {
   it('exposes the tick duration', () => {
-    expect(TICK_MS).toBe(100);
+    expect(TICK_MS).toBe(50);
   });
 });

@@ -1,4 +1,14 @@
-export type Dir = 'up' | 'down' | 'left' | 'right';
+export type OrthoDir = 'up' | 'down' | 'left' | 'right';
+export type DiagDir = 'upLeft' | 'upRight' | 'downLeft' | 'downRight';
+export type Dir = OrthoDir | DiagDir;
+
+/** Les 8 directions : d'abord les 4 orthogonales, puis les 4 diagonales. */
+export const DIRS: readonly Dir[] = ['up', 'down', 'left', 'right', 'upLeft', 'upRight', 'downLeft', 'downRight'];
+
+export function isDiagonal(d: Dir): d is DiagDir {
+  return d === 'upLeft' || d === 'upRight' || d === 'downLeft' || d === 'downRight';
+}
+
 export type Terrain = 'floor' | 'wall' | 'goal';
 export type WorldId = 'classique' | 'prairie' | 'canyon' | 'volcan' | 'glace' | 'ciel' | 'espace';
 
@@ -36,10 +46,17 @@ export interface LevelDef {
   starts: Vec[];
 }
 
-/** Durée d'un tick de simulation (10 ticks/s). */
-export const TICK_MS = 100;
-/** Nombre de ticks d'attente après chaque déplacement. */
-export const MOVE_COOLDOWN_TICKS = 2;
+/** Durée d'un tick de simulation (20 ticks/s). */
+export const TICK_MS = 50;
+/** Ticks d'attente après un pas orthogonal sans poussée. */
+export const WALK_TICKS = 3;
+/** Ticks d'attente après un pas en diagonale. */
+export const DIAGONAL_TICKS = 4;
+/** Ticks d'attente après une poussée (toute la chaîne, et le joueur poussé). */
+export const PUSH_TICKS = 4;
+
+/** Nature du dernier déplacement réussi d'un joueur. */
+export type MoveKind = 'walk' | 'diagonal' | 'push';
 
 export interface BoxState {
   /** Index dans level.boxes. */
@@ -57,6 +74,8 @@ export interface PlayerState {
   alive: boolean;
   facing: Dir;
   cooldown: number;
+  /** Dernier déplacement réussi (null tant que le joueur n'a pas bougé). */
+  lastMove: MoveKind | null;
 }
 
 export type GameStatus = 'playing' | 'won' | 'lost';

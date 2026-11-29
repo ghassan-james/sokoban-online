@@ -241,6 +241,15 @@ describe('CoopRoom', () => {
     expect(moved.events).toContainEqual({ type: 'moved', player: 0 });
   });
 
+  it('accepte les intentions diagonales', async () => {
+    const { a, ia } = await startedCoop();
+    // Depuis (1,1) sur coop/001, la diagonale bas-droite vise un mur : refusée, mais le
+    // joueur se tourne, preuve que l'intention a été acceptée par la salle.
+    a.send('intent', { dir: 'downRight' });
+    const turned = await ia.next<StateMessage>('state', (m) => m.state.players[0]!.facing === 'downRight');
+    expect(turned.state.players[0]!.facing).toBe('downRight');
+  });
+
   it('J2 se déconnecte pendant coop/001 → fantôme puis notEnoughPlayers', async () => {
     const { b, ia } = await startedCoop();
     await ia.next<StateMessage>('state');
