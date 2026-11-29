@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: sokoban-online-server
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm run start -w @sokoban/server
+    envVars:
+      - key: NODE_VERSION
+        value: 26.13.1
