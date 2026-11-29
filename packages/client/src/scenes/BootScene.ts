@@ -1,16 +1,11 @@
-// Préchargement des images, puis lancement du niveau demandé.
+// Préchargement des images, puis menu (ou niveau demandé par ?niveau=).
 
 import * as Phaser from 'phaser';
 import { WORLDS } from '@sokoban/core';
-import { getLevel } from '../levels';
-import { LocalSession } from '../session/LocalSession';
 import { assetManifest, BACKGROUND_KEY } from '../themes';
 
-/** Durée par défaut du chrono (secondes) tant que le réglage n'existe pas (Task 6). */
-export const DEFAULT_TIME_LIMIT_SEC = 180;
-
 export class BootScene extends Phaser.Scene {
-  constructor(private readonly startLevelId: string) {
+  constructor(private readonly startLevelId: string | null) {
     super('boot');
   }
 
@@ -31,7 +26,7 @@ export class BootScene extends Phaser.Scene {
   }
 
   create(): void {
-    const level = getLevel(this.startLevelId);
-    this.scene.start('game', { session: new LocalSession(level, DEFAULT_TIME_LIMIT_SEC) });
+    if (this.startLevelId) this.scene.start('game', { levelId: this.startLevelId });
+    else this.scene.start('menu');
   }
 }

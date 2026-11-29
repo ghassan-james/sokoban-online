@@ -24,6 +24,8 @@ const CODE_DIRS: Record<string, Dir> = {
   KeyD: 'right',
 };
 
+const CAPTURED_KEYS = 'UP,DOWN,LEFT,RIGHT';
+
 const ARROWS: Record<Dir, string> = { up: '▲', down: '▼', left: '◀', right: '▶' };
 
 /** Place réservée à la croix tactile (côté de son carré englobant, marges comprises). */
@@ -50,7 +52,7 @@ export class InputController {
     this.keyboard?.on('keydown', this.handleKeyDown, this);
     this.keyboard?.on('keyup', this.handleKeyUp, this);
     // Empêche les flèches de faire défiler la page.
-    this.keyboard?.addCapture('UP,DOWN,LEFT,RIGHT');
+    this.keyboard?.addCapture(CAPTURED_KEYS);
     window.addEventListener('blur', this.releaseAll);
 
     this.touch = scene.sys.game.device.input.touch;
@@ -63,12 +65,17 @@ export class InputController {
   };
 
   private readonly handleKeyUp = (e: KeyboardEvent): void => {
-    const dir = this.dirOf(e);
+    // Pas de filtre ctrl/meta/alt ici : sinon une direction reste coincée si on appuie sur un modificateur en cours de route.
+    const dir = this.keyDir(e);
     if (dir) this.release(dir);
   };
 
   private dirOf(e: KeyboardEvent): Dir | undefined {
     if (e.ctrlKey || e.metaKey || e.altKey) return undefined;
+    return this.keyDir(e);
+  }
+
+  private keyDir(e: KeyboardEvent): Dir | undefined {
     return KEY_DIRS[e.key] ?? KEY_DIRS[e.key.toLowerCase()] ?? CODE_DIRS[e.code];
   }
 
@@ -145,6 +152,7 @@ export class InputController {
   destroy(): void {
     this.keyboard?.off('keydown', this.handleKeyDown, this);
     this.keyboard?.off('keyup', this.handleKeyUp, this);
+    this.keyboard?.removeCapture(CAPTURED_KEYS);
     this.scene.input.off('pointerup', this.releaseIfNoPointer, this);
     window.removeEventListener('blur', this.releaseAll);
     for (const b of this.dpad) {

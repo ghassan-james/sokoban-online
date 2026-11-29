@@ -1,18 +1,18 @@
 // Point d'entrée : configuration Phaser et choix du niveau de départ.
-// `?niveau=main/001` lance directement ce niveau (par défaut : main/001).
+// `?niveau=main/001` lance directement ce niveau (raccourci de test) ; sinon, menu d'accueil.
 
 import * as Phaser from 'phaser';
 import { hasLevel } from './levels';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
+import { LevelPickerScene } from './scenes/LevelPickerScene';
+import { MenuScene } from './scenes/MenuScene';
 
-const DEFAULT_LEVEL = 'main/001';
-
-function startLevelId(): string {
+function startLevelId(): string | null {
   const asked = new URLSearchParams(window.location.search).get('niveau');
   if (asked && hasLevel(asked)) return asked;
-  if (asked) console.warn(`Niveau inconnu « ${asked} », lancement de ${DEFAULT_LEVEL}.`);
-  return DEFAULT_LEVEL;
+  if (asked) console.warn(`Niveau inconnu « ${asked} », ouverture du menu.`);
+  return null;
 }
 
 const game = new Phaser.Game({
@@ -25,7 +25,14 @@ const game = new Phaser.Game({
     width: '100%',
     height: '100%',
   },
-  scene: [new BootScene(startLevelId()), GameScene],
+  scene: [new BootScene(startLevelId()), MenuScene, LevelPickerScene, GameScene],
+});
+
+// F11 : plein écran (le geste de l'utilisateur est requis, d'où l'appel direct ici).
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'F11') return;
+  e.preventDefault();
+  game.scale.toggleFullscreen();
 });
 
 // En développement seulement : accès depuis la console du navigateur.
