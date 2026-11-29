@@ -277,6 +277,46 @@ describe('CoopRoom', () => {
     }
   });
 
+  it("une intention non nulle est acquittée une fois consommée, pas avant (recharge)", async () => {
+    const { a, ia } = await startedCoop();
+    await ia.next<StateMessage>('state');
+    a.send('intent', { dir: 'right', seq: 1 });
+    a.send('intent', { dir: null, seq: 2 });
+    const first = await ia.next<StateMessage>('state', (m) => m.events.some((e) => e.type === 'moved'));
+    expect(first.acks[0]).toBeGreaterThanOrEqual(1);
+    const x1 = first.state.players[0]!.x;
+    expect(first.state.players[0]!.cooldown).toBeGreaterThan(1);
+    // Appui pendant la recharge : retenu, donc non acquitté (reste à seq - 1) jusqu'au tick qui le consomme.
+    a.send('intent', { dir: 'right', seq: 3 });
+    let held = 0;
+    for (;;) {
+      const m = await ia.next<StateMessage>('state');
+      if (m.state.players[0]!.x === x1) {
+        expect(m.acks[0]).toBeLessThanOrEqual(2);
+        if (m.acks[0] === 2) held++;
+        continue;
+      }
+      expect(m.state.players[0]!.x).toBe(x1 + 1);
+      expect(m.acks[0]).toBe(3);
+      break;
+    }
+    expect(held).toBeGreaterThan(0);
+  });
+
+  it('les acks repartent à 0 au redémarrage du niveau', async () => {
+    const { a, b, ia } = await startedCoop();
+    a.send('intent', { dir: null, seq: 1 });
+    await ia.next<StateMessage>('state', (m) => m.acks[0] === 1);
+    a.send('restartVote', {});
+    b.send('restartVote', {});
+    await ia.next<LevelMessage>('level');
+    const restarted = await ia.next<StateMessage>('state', (m) => m.state.tick === 1);
+    expect(restarted.acks).toEqual([0, 0]);
+    // Le compteur repart aussi : seq 1 est de nouveau accepté.
+    a.send('intent', { dir: null, seq: 1 });
+    await ia.next<StateMessage>('state', (m) => m.acks[0] === 1);
+  });
+
   it("une direction inconnue ('nord') est ignorée", async () => {
     const { a, ia } = await startedCoop();
     await ia.next<StateMessage>('state');

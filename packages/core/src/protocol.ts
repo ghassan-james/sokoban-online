@@ -88,7 +88,10 @@ export interface StateMessage {
    * sauf si une direction non nulle en attente n'a pas pu être consommée (recharge en cours) :
    * tant qu'elle attend, `acks[i]` reste à `seq - 1` de cette direction. Ne décroît jamais ;
    * remis à 0 à chaque (re)démarrage de niveau. Un client peut donc rejouer localement
-   * les intentions de `seq > acks[i]`.
+   * les intentions de `seq > acks[i]`. Conséquence côté client : après un recalage sur un état
+   * serveur, la dernière intention de `seq <= acks[i]` reste la direction maintenue du joueur
+   * (elle n'est pas « consommée » au sens d'effacée) ; seules les intentions de `seq > acks[i]`
+   * sont rejouées.
    */
   acks: number[];
 }
