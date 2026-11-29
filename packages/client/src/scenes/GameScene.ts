@@ -11,6 +11,7 @@ import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
 import { BoardView } from '../render/BoardView';
 import { loadSave, recordWin, writeSave } from '../save';
+import { gateIntent } from '../session/intentGate';
 import { LocalSession } from '../session/LocalSession';
 import { RemoteSession } from '../session/RemoteSession';
 import { gamePlayerNames, type RoomLink } from '../session/RoomLink';
@@ -94,7 +95,13 @@ export class GameScene extends Phaser.Scene {
     this.hud = new Hud(this, this.session.level);
     this.hud.setScore(loadSave().score);
     // Un spectateur ne contrôle personne : ni clavier ni croix tactile.
-    this.controls = this.spectator ? null : new InputController(this, (dir) => this.session.setIntent(dir));
+    this.controls = this.spectator ? null : new InputController(
+          this,
+          gateIntent(
+            () => this.dialogKind !== null,
+            (dir) => this.session.setIntent(dir),
+          ),
+        );
 
     this.unsubscribe = this.session.onChange((state, events) => this.handleChange(state, events));
     this.input.keyboard?.on('keydown-R', this.quickRestart, this);
