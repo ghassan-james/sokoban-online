@@ -1,22 +1,23 @@
 // Personnages personnalisables : description d'un avatar par des indices bornés, validation
 // (côté serveur, à l'entrée d'une salle), personnages tout faits et tirage au hasard.
-// Le dessin (SVG) est fait par le client ; ici, seulement des nombres.
+// Chaque personnage est une variante du perso de base, composée par le client ; ici, seulement
+// des nombres. Le choix 0 de chaque partie est celui du perso de base.
 
-/** Accessoires : aucun, lunettes, chapeau, nœud, casque audio. */
+/** Gants : jaunes, rouges, verts, blancs, sans gants. */
 export type AvatarAccessory = 0 | 1 | 2 | 3 | 4;
 
 export interface AvatarConfig {
   /** Ton de peau (0 à 5). */
   skin: number;
-  /** Coiffure (0 à 5). */
+  /** Coiffure (0 à 5) : en pics, court, longs, queue de cheval, couettes, chignon. */
   hair: number;
   /** Couleur des cheveux (0 à 7). */
   hairColor: number;
-  /** Tenue (0 à 5). */
+  /** Tenue (0 à 2) : salopette, t-shirt et short, robe-salopette. */
   outfit: number;
   /** Couleur de la tenue (0 à 7). */
   outfitColor: number;
-  /** Accessoire (0 à 4) : aucun, lunettes, chapeau, nœud, casque audio. */
+  /** Gants (0 à 4) : jaunes, rouges, verts, blancs, sans gants. Le nom est gardé pour le protocole. */
   accessory: number;
 }
 
@@ -27,7 +28,7 @@ export const AVATAR_CHOICES: Readonly<Record<AvatarPart, number>> = {
   skin: 6,
   hair: 6,
   hairColor: 8,
-  outfit: 6,
+  outfit: 3,
   outfitColor: 8,
   accessory: 5,
 };
@@ -41,19 +42,22 @@ export interface AvatarPreset {
   avatar: AvatarConfig;
 }
 
-/** Huit personnages tout faits, à choisir d'un clic puis à modifier. */
+/**
+ * Huit personnages tout faits (4 garçons, 4 filles), à choisir d'un clic puis à modifier.
+ * Le premier est exactement le perso de base.
+ */
 export const AVATAR_PRESETS: readonly AvatarPreset[] = [
-  { name: 'Capucine', avatar: { skin: 1, hair: 2, hairColor: 3, outfit: 1, outfitColor: 3, accessory: 3 } },
-  { name: 'Basile', avatar: { skin: 3, hair: 0, hairColor: 0, outfit: 0, outfitColor: 4, accessory: 0 } },
-  { name: 'Lilou', avatar: { skin: 0, hair: 5, hairColor: 2, outfit: 3, outfitColor: 6, accessory: 0 } },
-  { name: 'Nino', avatar: { skin: 4, hair: 1, hairColor: 1, outfit: 2, outfitColor: 0, accessory: 4 } },
-  { name: 'Maïa', avatar: { skin: 5, hair: 3, hairColor: 1, outfit: 4, outfitColor: 5, accessory: 1 } },
-  { name: 'Théo', avatar: { skin: 2, hair: 4, hairColor: 4, outfit: 5, outfitColor: 2, accessory: 2 } },
-  { name: 'Rose', avatar: { skin: 1, hair: 1, hairColor: 5, outfit: 3, outfitColor: 7, accessory: 3 } },
-  { name: 'Ilyes', avatar: { skin: 3, hair: 0, hairColor: 6, outfit: 2, outfitColor: 1, accessory: 1 } },
+  { name: 'Basile', avatar: { skin: 0, hair: 0, hairColor: 0, outfit: 0, outfitColor: 0, accessory: 0 } },
+  { name: 'Capucine', avatar: { skin: 1, hair: 3, hairColor: 5, outfit: 2, outfitColor: 2, accessory: 4 } },
+  { name: 'Nino', avatar: { skin: 4, hair: 1, hairColor: 1, outfit: 1, outfitColor: 1, accessory: 3 } },
+  { name: 'Lilou', avatar: { skin: 2, hair: 2, hairColor: 4, outfit: 2, outfitColor: 5, accessory: 4 } },
+  { name: 'Théo', avatar: { skin: 3, hair: 0, hairColor: 3, outfit: 0, outfitColor: 4, accessory: 1 } },
+  { name: 'Maïa', avatar: { skin: 5, hair: 5, hairColor: 2, outfit: 1, outfitColor: 3, accessory: 2 } },
+  { name: 'Ilyes', avatar: { skin: 3, hair: 1, hairColor: 2, outfit: 0, outfitColor: 6, accessory: 2 } },
+  { name: 'Rose', avatar: { skin: 0, hair: 4, hairColor: 6, outfit: 2, outfitColor: 4, accessory: 3 } },
 ];
 
-/** Avatar par défaut : le premier personnage tout fait. */
+/** Avatar par défaut : le premier personnage tout fait (le perso de base). */
 export const DEFAULT_AVATAR: AvatarConfig = AVATAR_PRESETS[0]!.avatar;
 
 function validIndex(v: unknown, count: number): v is number {

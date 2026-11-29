@@ -66,13 +66,13 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
   - étape 3 du premier document : pouvoirs, objets, pièges et fantômes. **Aucun niveau n'a encore de pouvoirs.**
 - **Demandes de Ghassan du 29/11 au soir, à faire après la remise à zéro de sa limite :**
   - persos : taille réduite (« Moyenne » = 0,85 case) et réglage Petite/Moyenne/Grande dans « Mon personnage » : **fait** ;
-  - les avatars font trop féminins et trop « Animal Crossing/Tomodachi » : refaire les 8 persos et l'éditeur **dans la même direction artistique que le perso de base** (les images actuelles du joueur), en variantes de ce perso, avec des persos masculins et féminins ;
+  - les avatars font trop féminins et trop « Animal Crossing/Tomodachi » : refaire les 8 persos dans la DA du perso de base : **fait**. Les persos sont des variantes du sprite de base : `tools/assets/avatar_parts.py` découpe les images du joueur en zones et produit `avatarParts.png` + `avatarZones.png` (6 coiffures, 3 tenues, 2 pas, cheveux devant/derrière) ; le client superpose et recolore (`src/avatar/parts.ts`). Le 1er perso (Basile) est exactement le perso de base. Le code SVG est supprimé. Décisions prises sans Ghassan : « Accessoire » devient « Gants » (jaunes, rouges, verts, blancs, sans gants), 3 tenues au lieu de 6 (les anciens choix 3 à 5 enregistrés retombent sur la salopette), t-shirt toujours blanc. Coût si faux : retoucher le script Python et `palette.ts`. Planche de contrôle : `AVATAR_PLANCHE=chemin.png npx vitest run packages/client/test/avatar.test.ts` ;
   - décors (murs, sol, cadres) : on voit les images découpées, il faut un rendu lisse et intégré (partie 3) ;
   - image de fond : le perso en haut à gauche a 3 jambes, à corriger.
 - Points à surveiller :
   - un joueur qui suit un coéquipier en file et change de direction se tourne d'abord ;
   - le menu principal ne se pilote pas à la manette ;
-  - le chignon se voit peu avec des cheveux foncés ;
+  - les cheveux longs de dos forment un gros bloc, et les pas de profil ont de petits défauts entre les jambes (invisibles à la taille du jeu) ;
   - sous Windows, le serveur local tourne à environ 62 ms par tick, et la prédiction saute parfois de 2 cases.
 
 ## File de tâches autonomes

@@ -45,7 +45,7 @@ const FACING_SPRITE: Record<Dir, string> = {
 
 /**
  * Clé de texture d'un joueur selon son index, sa direction et sa pose (debout, clignement,
- * marche 0 à 3, pousse) : point d'entrée des avatars. Le rendu l'appelle à chaque image.
+ * pas A ou B) : point d'entrée des avatars. Le rendu l'appelle à chaque image.
  * Les anciennes images n'ont qu'une pose par direction.
  */
 export type PlayerTextureFn = (player: number, facing: Dir, pose: AvatarPose) => string;

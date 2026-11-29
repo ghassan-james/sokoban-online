@@ -1,19 +1,25 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { AVATAR_CHOICES, AVATAR_PRESETS, DEFAULT_AVATAR, type AvatarConfig } from '@sokoban/core';
-import {
-  ALL_FRAMES,
-  AVATAR_POSES,
-  AVATAR_VIEWS,
-  frameKey,
-  FRAME_H,
-  FRAME_W,
-  playerPose,
-  viewForFacing,
-  walkPose,
-} from '../src/avatar/frames';
-import { mix, outline } from '../src/avatar/palette';
+import { AVATAR_CHOICES, AVATAR_PARTS, AVATAR_PRESETS, DEFAULT_AVATAR, type AvatarConfig } from '@sokoban/core';
+import { ALL_FRAMES, AVATAR_POSES, AVATAR_VIEWS, frameKey, playerPose, viewForFacing, walkPose, type AvatarView } from '../src/avatar/frames';
+import { CHOICE_NAMES, colorTargets, hexToRgb, PART_LABELS, SKIN_TONES, swatchFor } from '../src/avatar/palette';
+import { ATLAS_H, ATLAS_W, CELL_H, CELL_W, composeFrame, HAIR_COUNT, OUTFIT_COUNT, recolor, Zone } from '../src/avatar/parts';
 import { AVATAR_KEY, loadAvatar, saveAvatar } from '../src/avatar/storage';
-import { frameContent, frameSvg, sheetSvg } from '../src/avatar/svg';
+import { decodePng, encodePng, type Rgba } from './png';
+
+const SPRITES = new URL('../public/assets/sprites/', import.meta.url);
+const png = (name: string): Rgba => decodePng(readFileSync(new URL(name, SPRITES)));
+const parts = png('avatarParts.png');
+const zones = png('avatarZones.png');
+/** Cadre commun dans les images 128 × 128 d'origine (voir tools/assets/avatar_parts.py). */
+const CROP_X = 21;
+const CROP_Y = 19;
+const BASE_FILES: Record<AvatarView, string> = {
+  down: 'playerDown.png',
+  up: 'playerUp.png',
+  left: 'playerLeft.png',
+  right: 'playerRight.png',
+};
 
 /** Faux localStorage en mémoire. */
 function memoryStorage(init: Record<string, string> = {}): Storage {
@@ -30,44 +36,36 @@ function memoryStorage(init: Record<string, string> = {}): Storage {
   };
 }
 
-/** Rectangle englobant grossier des formes d'un fragment SVG (centres et rayons, points des tracés). */
-function bounds(svg: string): { minX: number; maxX: number; minY: number; maxY: number } {
-  const xs: number[] = [];
-  const ys: number[] = [];
-  const num = (tag: string, name: string): number => Number(new RegExp(`${name}="(-?[\\d.]+)"`).exec(tag)?.[1] ?? NaN);
-  for (const tag of svg.match(/<(ellipse|circle|rect|path)[^>]*>/g) ?? []) {
-    if (tag.includes('stroke-width') && tag.includes('fill="none"')) continue; // traits fins (détails)
-    if (tag.startsWith('<path')) {
-      const d = /d="([^"]+)"/.exec(tag)![1]!;
-      for (const m of d.matchAll(/(-?[\d.]+),(-?[\d.]+)/g)) {
-        xs.push(Number(m[1]));
-        ys.push(Number(m[2]));
-      }
-    } else if (tag.startsWith('<rect')) {
-      const x = num(tag, 'x');
-      const y = num(tag, 'y');
-      xs.push(x, x + num(tag, 'width'));
-      ys.push(y, y + num(tag, 'height'));
-    } else {
-      const cx = num(tag, 'cx');
-      const cy = num(tag, 'cy');
-      const rx = tag.startsWith('<circle') ? num(tag, 'r') : num(tag, 'rx');
-      const ry = tag.startsWith('<circle') ? num(tag, 'r') : num(tag, 'ry');
-      xs.push(cx - rx, cx + rx);
-      ys.push(cy - ry, cy + ry);
-    }
-  }
-  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
-}
-
 const every = (part: keyof AvatarConfig): AvatarConfig[] =>
   Array.from({ length: AVATAR_CHOICES[part] }, (_, i) => ({ ...DEFAULT_AVATAR, [part]: i }));
 
+const frame = (a: AvatarConfig, view: AvatarView, pose: (typeof AVATAR_POSES)[number] = 'stand'): Uint8ClampedArray =>
+  composeFrame(parts, zones, a, view, pose);
+
+const sameImage = (a: Uint8ClampedArray, b: Uint8ClampedArray): boolean => a.every((v, i) => v === b[i]);
+
+/** Rectangle des pixels visibles. */
+function bounds(px: Uint8ClampedArray): { minX: number; maxX: number; minY: number; maxY: number } {
+  let minX = CELL_W;
+  let maxX = -1;
+  let minY = CELL_H;
+  let maxY = -1;
+  for (let y = 0; y < CELL_H; y++) {
+    for (let x = 0; x < CELL_W; x++) {
+      if (px[(y * CELL_W + x) * 4 + 3]! <= 8) continue;
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+  }
+  return { minX, maxX, minY, maxY };
+}
+
 describe('frames', () => {
-  it('28 images : 4 vues × 7 poses', () => {
+  it('16 images : 4 vues × (debout, clignement, pas A, pas B)', () => {
     expect(ALL_FRAMES).toHaveLength(AVATAR_VIEWS.length * AVATAR_POSES.length);
-    expect(ALL_FRAMES).toHaveLength(28);
-    expect(AVATAR_POSES.filter((p) => p.startsWith('walk'))).toHaveLength(4);
+    expect(ALL_FRAMES).toHaveLength(16);
   });
 
   it('une diagonale prend la vue de sa composante horizontale', () => {
@@ -79,94 +77,144 @@ describe('frames', () => {
     expect(viewForFacing('downRight')).toBe('right');
   });
 
-  it('marche : 4 images pour deux cases, en boucle', () => {
-    expect([0, 0.49, 0.5, 1, 1.5, 2, 2.75].map(walkPose)).toEqual(['walk0', 'walk0', 'walk1', 'walk2', 'walk3', 'walk0', 'walk1']);
+  it('marche : pas A, debout, pas B, debout pour deux cases, en boucle', () => {
+    expect([0, 0.49, 0.5, 1, 1.5, 2, 2.75].map(walkPose)).toEqual(['walkA', 'walkA', 'stand', 'walkB', 'stand', 'walkA', 'stand']);
   });
 
-  it('pose : pousse, sinon marche, sinon debout ou clignement', () => {
-    expect(playerPose({ pushing: true, moving: true, travel: 1, blink: true })).toBe('push');
-    expect(playerPose({ pushing: false, moving: true, travel: 1, blink: true })).toBe('walk2');
+  it('pose : debout en poussant, sinon marche, sinon debout ou clignement', () => {
+    expect(playerPose({ pushing: true, moving: true, travel: 1, blink: true })).toBe('stand');
+    expect(playerPose({ pushing: false, moving: true, travel: 1, blink: true })).toBe('walkB');
     expect(playerPose({ pushing: false, moving: false, travel: 1, blink: true })).toBe('blink');
     expect(playerPose({ pushing: false, moving: false, travel: 1, blink: false })).toBe('stand');
   });
 
   it('clé de texture par avatar, vue et pose', () => {
-    expect(frameKey({ skin: 1, hair: 2, hairColor: 3, outfit: 4, outfitColor: 5, accessory: 0 }, 'left', 'walk2')).toBe(
-      'avatar:1-2-3-4-5-0:left:walk2',
+    expect(frameKey({ skin: 1, hair: 2, hairColor: 3, outfit: 2, outfitColor: 5, accessory: 0 }, 'left', 'walkA')).toBe(
+      'avatar:1-2-3-2-5-0:left:walkA',
     );
   });
 });
 
-describe('svg', () => {
-  it('chaque choix de chaque partie, dans chaque vue et pose, donne un SVG propre', () => {
-    const all = (['skin', 'hair', 'hairColor', 'outfit', 'outfitColor', 'accessory'] as const).flatMap(every);
-    for (const a of all) {
-      for (const f of ALL_FRAMES) {
-        const s = frameSvg(a, f.view, f.pose);
-        expect(s).not.toMatch(/undefined|NaN|null/);
-        expect(s.startsWith('<svg')).toBe(true);
-      }
+describe('palette', () => {
+  it('un nom français par choix, une pastille pour chaque couleur', () => {
+    for (const part of AVATAR_PARTS) {
+      expect(PART_LABELS[part].length).toBeGreaterThan(0);
+      expect(CHOICE_NAMES[part]).toHaveLength(AVATAR_CHOICES[part]);
     }
-  });
-
-  it('déterministe ; deux avatars différents donnent deux dessins différents', () => {
-    const a = AVATAR_PRESETS[0]!.avatar;
-    expect(frameSvg(a, 'down', 'stand')).toBe(frameSvg({ ...a }, 'down', 'stand'));
-    const keys = new Set(AVATAR_PRESETS.map((p) => frameSvg(p.avatar, 'down', 'stand')));
-    expect(keys.size).toBe(8);
-    for (const part of ['skin', 'hair', 'hairColor', 'outfit', 'outfitColor', 'accessory'] as const) {
-      const drawings = new Set(every(part).map((v) => frameSvg(v, 'down', 'stand')));
-      expect(drawings.size).toBe(AVATAR_CHOICES[part]);
+    for (const part of ['skin', 'hairColor', 'outfitColor'] as const) {
+      for (let i = 0; i < AVATAR_CHOICES[part]; i++) expect(swatchFor(part, i)).toMatch(/^#[0-9a-f]{6}$/);
     }
+    expect(swatchFor('hair', 0)).toBeNull();
+    expect(swatchFor('accessory', 4)).toBeNull(); // sans gants
   });
 
-  it('les poses changent le dessin (marche, pousse, clignement)', () => {
-    const a = DEFAULT_AVATAR;
-    for (const view of AVATAR_VIEWS) {
-      const poses = new Set(['stand', 'walk0', 'walk2', 'push'].map((p) => frameSvg(a, view, p as 'stand')));
-      expect(poses.size).toBe(4);
-    }
-    expect(frameSvg(a, 'down', 'blink')).not.toBe(frameSvg(a, 'down', 'stand'));
-    expect(frameSvg(a, 'left', 'blink')).not.toBe(frameSvg(a, 'left', 'stand'));
+  it('perso de base : aucune couleur changée ; sans gants : mains couleur de peau', () => {
+    expect(colorTargets(DEFAULT_AVATAR).filter(Boolean)).toHaveLength(0);
+    expect(colorTargets({ ...DEFAULT_AVATAR, skin: 4, accessory: 4 })[Zone.gloves]).toEqual(hexToRgb(SKIN_TONES[4]));
+    expect(colorTargets({ ...DEFAULT_AVATAR, accessory: 4 })[Zone.gloves]).toEqual(hexToRgb(SKIN_TONES[0]));
   });
 
-  it('la vue de droite est la vue de gauche retournée', () => {
-    const a = AVATAR_PRESETS[4]!.avatar;
-    const right = frameContent(a, 'right', 'walk0');
-    expect(right).toContain(`translate(${FRAME_W} 0) scale(-1 1)`);
-    expect(right).toContain(frameContent(a, 'left', 'walk0'));
-  });
-
-  it('remplit toute la largeur de la case et 1,25 case de haut, pieds en bas', () => {
-    expect(FRAME_H / FRAME_W).toBe(1.25);
-    for (const a of [...every('hair'), ...every('accessory'), ...AVATAR_PRESETS.map((p) => p.avatar)]) {
-      for (const view of ['down', 'up', 'left'] as const) {
-        const b = bounds(frameContent(a, view, 'stand'));
-        expect(b.minX).toBeLessThanOrEqual(3.5);
-        expect(b.maxX).toBeGreaterThanOrEqual(96.5);
-        expect(b.minX).toBeGreaterThanOrEqual(-0.5);
-        expect(b.maxX).toBeLessThanOrEqual(100.5);
-        expect(b.minY).toBeGreaterThanOrEqual(-0.5);
-        expect(b.maxY).toBeGreaterThanOrEqual(121);
-        expect(b.maxY).toBeLessThanOrEqual(FRAME_H);
-      }
-    }
-  });
-
-  it('planche : une image par case, découpée dans son propre cadre', () => {
-    const s = sheetSvg(DEFAULT_AVATAR, ALL_FRAMES, 7, 128, 160);
-    expect(s).toMatch(/^<svg xmlns="http:\/\/www.w3.org\/2000\/svg" width="896" height="640"/);
-    expect(s.match(/overflow="hidden"/g)).toHaveLength(28);
-    expect(s).toContain('<svg x="768" y="480" width="128" height="160"');
+  it('recoloration : la teinte principale prend la couleur choisie, ombres plus sombres, reflets plus clairs', () => {
+    const target = hexToRgb('#cf3f38');
+    expect(recolor(78, 123, 214, Zone.outfit, target).map(Math.round)).toEqual([...target]);
+    const lum = (c: readonly number[]) => c[0]! + c[1]! + c[2]!;
+    expect(lum(recolor(30, 40, 90, Zone.outfit, target))).toBeLessThan(lum(target));
+    expect(lum(recolor(110, 170, 250, Zone.outfit, target))).toBeGreaterThan(lum(target));
+    expect(recolor(10, 20, 30, Zone.keep, target)).toEqual([10, 20, 30]);
   });
 });
 
-describe('palette', () => {
-  it('mélange de couleurs et contour plus foncé', () => {
-    expect(mix('#000000', '#ffffff', 0.5)).toBe('#808080');
-    expect(mix('#ff9b8a', '#3a2a3c', 0)).toBe('#ff9b8a');
-    const lum = (h: string) => [1, 3, 5].reduce((s, i) => s + Number.parseInt(h.slice(i, i + 2), 16), 0);
-    expect(lum(outline('#ffe08a'))).toBeLessThan(lum('#ffe08a') / 2);
+describe('pièces des personnages', () => {
+  it('atlas : 4 vues × (9 corps + 12 cheveux), pixels de zone valides', () => {
+    expect([parts.width, parts.height]).toEqual([ATLAS_W, ATLAS_H]);
+    expect([zones.width, zones.height]).toEqual([ATLAS_W, ATLAS_H]);
+    expect(ATLAS_W).toBe((OUTFIT_COUNT * 3 + 2 * HAIR_COUNT) * CELL_W);
+    for (let i = 0; i < zones.data.length; i += 4) expect(zones.data[i]! % 16 === 0 && zones.data[i]! >> 4 < 8).toBe(true);
+  });
+
+  it('le premier perso tout fait redonne exactement les images du joueur', () => {
+    for (const view of AVATAR_VIEWS) {
+      const base = png(BASE_FILES[view]);
+      const out = frame(AVATAR_PRESETS[0]!.avatar, view);
+      for (let y = 0; y < base.height; y++) {
+        for (let x = 0; x < base.width; x++) {
+          const bi = (y * base.width + x) * 4;
+          const inside = x >= CROP_X && x < CROP_X + CELL_W && y >= CROP_Y && y < CROP_Y + CELL_H;
+          if (!inside) {
+            expect(base.data[bi + 3]).toBe(0);
+            continue;
+          }
+          const oi = ((y - CROP_Y) * CELL_W + x - CROP_X) * 4;
+          expect(out[oi + 3]).toBe(base.data[bi + 3]);
+          if (base.data[bi + 3]! > 0) expect([out[oi], out[oi + 1], out[oi + 2]]).toEqual([base.data[bi], base.data[bi + 1], base.data[bi + 2]]);
+        }
+      }
+    }
+  });
+
+  it('chaque choix de chaque partie change le dessin ; les 8 persos sont tous différents', () => {
+    for (const part of AVATAR_PARTS) {
+      const drawings = every(part).map((a) => frame(a, 'down'));
+      for (let i = 1; i < drawings.length; i++) expect(sameImage(drawings[i]!, drawings[0]!)).toBe(false);
+    }
+    const presets = AVATAR_PRESETS.map((p) => frame(p.avatar, 'down'));
+    for (let i = 0; i < presets.length; i++) for (let j = i + 1; j < presets.length; j++) expect(sameImage(presets[i]!, presets[j]!)).toBe(false);
+  });
+
+  it('pas A, pas B et clignement changent l’image (pas de clignement de dos)', () => {
+    for (const p of AVATAR_PRESETS) {
+      for (const view of AVATAR_VIEWS) {
+        const stand = frame(p.avatar, view);
+        expect(sameImage(frame(p.avatar, view, 'walkA'), stand)).toBe(false);
+        expect(sameImage(frame(p.avatar, view, 'walkB'), stand)).toBe(false);
+        expect(sameImage(frame(p.avatar, view, 'blink'), stand)).toBe(view === 'up');
+      }
+    }
+  });
+
+  it('même cadre pour tous : pieds en bas, rien de coupé sur les bords', () => {
+    const all = [...AVATAR_PRESETS.map((p) => p.avatar), ...every('hair'), ...every('outfit')];
+    for (const view of AVATAR_VIEWS) {
+      const top = bounds(frame(DEFAULT_AVATAR, view)).minY;
+      for (const a of all) {
+        const b = bounds(frame(a, view));
+        expect(b.maxY).toBeGreaterThanOrEqual(CELL_H - 6);
+        expect(b.minY).toBeGreaterThanOrEqual(Math.min(top, 1));
+        expect(b.minX).toBeGreaterThanOrEqual(1);
+        expect(b.maxX).toBeLessThanOrEqual(CELL_W - 2);
+      }
+    }
+  });
+
+  // Planche de contrôle : AVATAR_PLANCHE=chemin.png npx vitest run packages/client/test/avatar.test.ts
+  it('planche des 8 persos (si AVATAR_PLANCHE est donné)', () => {
+    const path = process.env.AVATAR_PLANCHE;
+    if (!path) return;
+    const scale = 3;
+    const poses = ['stand', 'walkA', 'walkB', 'blink'] as const;
+    const cols = AVATAR_VIEWS.length * (process.env.AVATAR_PLANCHE_POSES ? poses.length : 1);
+    const W = cols * CELL_W * scale;
+    const H = AVATAR_PRESETS.length * CELL_H * scale;
+    const data = new Uint8Array(W * H * 4);
+    for (let i = 0; i < W * H; i++) data.set(Math.floor(i / W / (CELL_H * scale)) % 2 ? [74, 92, 112, 255] : [84, 104, 126, 255], i * 4);
+    AVATAR_PRESETS.forEach((p, r) => {
+      let c = 0;
+      for (const view of AVATAR_VIEWS) {
+        for (const pose of process.env.AVATAR_PLANCHE_POSES ? poses : (['stand'] as const)) {
+          const px = frame(p.avatar, view, pose);
+          for (let y = 0; y < CELL_H * scale; y++) {
+            for (let x = 0; x < CELL_W * scale; x++) {
+              const si = (Math.floor(y / scale) * CELL_W + Math.floor(x / scale)) * 4;
+              const a = px[si + 3]! / 255;
+              const di = ((r * CELL_H * scale + y) * W + c * CELL_W * scale + x) * 4;
+              for (let k = 0; k < 3; k++) data[di + k] = Math.round(px[si + k]! * a + data[di + k]! * (1 - a));
+            }
+          }
+          c++;
+        }
+      }
+    });
+    writeFileSync(path, encodePng({ data, width: W, height: H }));
   });
 });
 

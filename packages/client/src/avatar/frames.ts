@@ -1,4 +1,5 @@
-// Images d'un avatar : 4 vues × (debout, clignement, 4 images de marche, pose « pousse »).
+// Images d'un avatar : 4 vues × (debout, clignement, pas A, pas B). La pose « pousse » et le
+// rebond de la marche sont faits par BoardView en déformant l'image debout.
 // Logique pure (sans Phaser) : choix de la vue et de l'image, clés des textures.
 
 import { avatarKey, type AvatarConfig, type Dir } from '@sokoban/core';
@@ -6,7 +7,7 @@ import { avatarKey, type AvatarConfig, type Dir } from '@sokoban/core';
 export const AVATAR_VIEWS = ['down', 'up', 'left', 'right'] as const;
 export type AvatarView = (typeof AVATAR_VIEWS)[number];
 
-export const AVATAR_POSES = ['stand', 'blink', 'walk0', 'walk1', 'walk2', 'walk3', 'push'] as const;
+export const AVATAR_POSES = ['stand', 'blink', 'walkA', 'walkB'] as const;
 export type AvatarPose = (typeof AVATAR_POSES)[number];
 
 export interface AvatarFrame {
@@ -14,15 +15,11 @@ export interface AvatarFrame {
   pose: AvatarPose;
 }
 
-/** Toutes les images d'un avatar (28). */
+/** Toutes les images d'un avatar (16). */
 export const ALL_FRAMES: readonly AvatarFrame[] = AVATAR_VIEWS.flatMap((view) => AVATAR_POSES.map((pose) => ({ view, pose })));
 
 /** Portrait seul (vignettes) : de face, debout. */
 export const PORTRAIT: readonly AvatarFrame[] = [{ view: 'down', pose: 'stand' }];
-
-/** Taille d'une image, en unités du dessin SVG : toute la case en largeur, 1,25 case en hauteur. */
-export const FRAME_W = 100;
-export const FRAME_H = 125;
 
 /** Une diagonale prend la vue de sa composante horizontale (comme les anciennes images). */
 export function viewForFacing(facing: Dir): AvatarView {
@@ -40,15 +37,15 @@ export function viewForFacing(facing: Dir): AvatarView {
   }
 }
 
-/** Image de marche selon le trajet parcouru (en cases) : un pas par case, 4 images pour 2 pas. */
+/** Image de marche selon le trajet parcouru (en cases) : pas A, debout, pas B, debout (deux cases). */
 export function walkPose(travel: number): AvatarPose {
   const i = ((Math.floor(travel * 2) % 4) + 4) % 4;
-  return AVATAR_POSES[2 + i]!;
+  return (['walkA', 'stand', 'walkB', 'stand'] as const)[i]!;
 }
 
-/** Image à afficher : pousse, sinon marche, sinon debout (yeux fermés pendant un clignement). */
+/** Image à afficher : debout en poussant, sinon marche, sinon debout (yeux fermés pendant un clignement). */
 export function playerPose(s: { pushing: boolean; moving: boolean; travel: number; blink: boolean }): AvatarPose {
-  if (s.pushing) return 'push';
+  if (s.pushing) return 'stand';
   if (s.moving) return walkPose(s.travel);
   return s.blink ? 'blink' : 'stand';
 }
@@ -56,7 +53,7 @@ export function playerPose(s: { pushing: boolean; moving: boolean; travel: numbe
 /** Préfixe des clés de texture des avatars. */
 export const AVATAR_TEXTURE_PREFIX = 'avatar:';
 
-/** Clé de texture d'une image d'avatar, ex. « avatar:1-2-3-1-3-3:left:walk2 ». */
+/** Clé de texture d'une image d'avatar, ex. « avatar:1-2-3-1-3-3:left:walkA ». */
 export function frameKey(avatar: AvatarConfig, view: AvatarView, pose: AvatarPose): string {
   return `${AVATAR_TEXTURE_PREFIX}${avatarKey(avatar)}:${view}:${pose}`;
 }

@@ -2,7 +2,7 @@
 
 /**
  * Nom du cadre « partie visible » d'une texture de joueur. BoardView le crée en mesurant les
- * anciennes images ; les avatars dessinés par le code le fournissent déjà (image entière).
+ * anciennes images ; les avatars composés le fournissent déjà (image entière).
  */
 export const VISIBLE_FRAME = '__visible';
 

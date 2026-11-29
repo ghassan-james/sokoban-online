@@ -4,6 +4,7 @@
 import * as Phaser from 'phaser';
 import { COOP_DEFAULT_TIME_LIMIT_SEC } from '@sokoban/core';
 import type { AvatarConfig, ErrorMessage, LevelMessage, LobbyMessage } from '@sokoban/core';
+import { CELL_H, CELL_W } from '../avatar/parts';
 import { avatarTexture, ensureAvatarTextures } from '../avatar/textures';
 import { hasLevel, getLevel, getLevelSet } from '../levels';
 import { CONNECTION_LOST, coopTimeLabel, roomLink } from '../net';
@@ -142,7 +143,7 @@ export class LobbyScene extends Phaser.Scene {
     text(cx, y, `Joueurs (${order.length}/${lobby.size})`, small ? 16 : 18, MUTED);
     y += rowH;
     // Portrait de chaque joueur (ses images de jeu sont préparées dès la salle d'attente).
-    const portraitW = (rowH - 2) * 0.8;
+    const portraitW = ((rowH - 2) * CELL_W) / CELL_H;
     const row = (label: string, color: number | null, textColor: string, avatar?: AvatarConfig): void => {
       if (color !== null) this.add.rectangle(left + 9, y, 18, 18, color).setStrokeStyle(2, 0x000000, 0.6);
       let textX = left + 30;

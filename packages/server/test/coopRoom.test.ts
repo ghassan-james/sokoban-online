@@ -263,7 +263,7 @@ describe('CoopRoom', () => {
   });
 
   it('avatars : validés à l’entrée, renvoyés à tous dans lobby et level', async () => {
-    const mine: AvatarConfig = { skin: 5, hair: 4, hairColor: 7, outfit: 3, outfitColor: 6, accessory: 4 };
+    const mine: AvatarConfig = { skin: 5, hair: 4, hairColor: 7, outfit: 2, outfitColor: 6, accessory: 4 };
     const { room: a, box: ia } = await createRoom({ ...hostOptions, avatar: mine });
     await ia.next<LobbyMessage>('lobby');
     // Avatar en partie invalide : les champs faux prennent ceux du personnage de l'emplacement 1.

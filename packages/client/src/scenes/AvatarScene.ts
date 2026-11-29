@@ -19,6 +19,7 @@ import {
 import { PORTRAIT, walkPose, type AvatarPose, type AvatarView } from '../avatar/frames';
 import { CHOICE_NAMES, PART_LABELS, swatchFor } from '../avatar/palette';
 import { AVATAR_SIZES, loadAvatar, loadAvatarSize, saveAvatar, saveAvatarSize } from '../avatar/storage';
+import { CELL_H, CELL_W } from '../avatar/parts';
 import { avatarTexture, ensureAvatarTextures, touchAvatar } from '../avatar/textures';
 import { mergePads, pressedNow, readPad, type PadButtons, type PadLike } from '../gamepad';
 import { BACKGROUND_KEY } from '../themes';
@@ -213,9 +214,9 @@ export class AvatarScene extends Phaser.Scene {
       bg.on('pointerover', () => bg.setFillStyle(0x2a4f7a, 1));
       bg.on('pointerout', () => bg.setFillStyle(selected ? 0x2a4f7a : 0x1d3a5c, 0.92));
       bg.on('pointerup', () => this.setAvatar({ ...preset.avatar }));
-      const ph = Math.min(cellH - nameSize - 12, (cellW - 6) * 1.25);
+      const ph = Math.min(cellH - nameSize - 12, ((cellW - 6) * CELL_H) / CELL_W);
       const key = avatarTexture(this.textures, preset.avatar, 'down', 'stand');
-      if (key) this.add.image(cx, cy - cellH / 2 + 4 + ph, key).setOrigin(0.5, 1).setDisplaySize(ph * 0.8, ph);
+      if (key) this.add.image(cx, cy - cellH / 2 + 4 + ph, key).setOrigin(0.5, 1).setDisplaySize((ph * CELL_W) / CELL_H, ph);
       this.add
         .text(cx, cy + cellH / 2 - 4, preset.name, {
           fontFamily: FONT,
@@ -234,10 +235,10 @@ export class AvatarScene extends Phaser.Scene {
     const blockH = 6 * rowH;
     const pw = Math.round(Math.min(w * 0.34, blockH * 0.8, 200));
     this.add.rectangle(x + pw / 2, y + blockH / 2, pw, blockH - 4, PANEL, 0.85).setStrokeStyle(2, 0xffffff, 0.3);
-    const ph = Math.min(blockH - 24, (pw - 12) * 1.25);
+    const ph = Math.min(blockH - 24, ((pw - 12) * CELL_H) / CELL_W);
     const footY = y + blockH - 12;
     this.add.ellipse(x + pw / 2, footY - 1, ph * 0.6, ph * 0.08, 0x000000, 0.3);
-    this.previewBase = { x: x + pw / 2, y: footY, w: ph * 0.8, h: ph };
+    this.previewBase = { x: x + pw / 2, y: footY, w: (ph * CELL_W) / CELL_H, h: ph };
     this.preview = this.add.image(this.previewBase.x, footY, '__DEFAULT').setOrigin(0.5, 1).setVisible(false);
     this.updatePreview(performance.now());
 

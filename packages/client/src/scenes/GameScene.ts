@@ -115,7 +115,7 @@ export class GameScene extends Phaser.Scene {
       // En ligne, un recul du joueur local peut n'être qu'une prédiction démentie : il attend un peu.
       deferStepBack: !!this.online,
       remoteDelayMs: this.online ? INTERPOLATION_DELAY_MS : 0,
-      // Avatars dessinés par le code ; tant que leurs textures ne sont pas prêtes, les anciennes images.
+      // Avatars composés à partir du perso de base ; tant que leurs textures ne sont pas prêtes, les images d'origine.
       playerTexture: (player, facing, pose) => {
         const avatar = this.avatars[player];
         return (avatar && avatarTexture(this.textures, avatar, facing, pose)) ?? defaultPlayerTexture(player, facing, pose);

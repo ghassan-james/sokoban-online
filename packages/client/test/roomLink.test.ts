@@ -36,8 +36,8 @@ function fakeRoom() {
   };
 }
 
-const AV_ALICE: AvatarConfig = { skin: 5, hair: 5, hairColor: 5, outfit: 5, outfitColor: 5, accessory: 4 };
-const AV_DAN: AvatarConfig = { skin: 0, hair: 1, hairColor: 2, outfit: 3, outfitColor: 4, accessory: 0 };
+const AV_ALICE: AvatarConfig = { skin: 5, hair: 5, hairColor: 5, outfit: 2, outfitColor: 5, accessory: 4 };
+const AV_DAN: AvatarConfig = { skin: 0, hair: 1, hairColor: 2, outfit: 1, outfitColor: 4, accessory: 0 };
 
 const LOBBY: LobbyMessage = {
   code: 'ABC2D',
