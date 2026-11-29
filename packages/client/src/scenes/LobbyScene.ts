@@ -3,7 +3,8 @@
 
 import * as Phaser from 'phaser';
 import { COOP_DEFAULT_TIME_LIMIT_SEC } from '@sokoban/core';
-import type { ErrorMessage, LevelMessage, LobbyMessage } from '@sokoban/core';
+import type { AvatarConfig, ErrorMessage, LevelMessage, LobbyMessage } from '@sokoban/core';
+import { avatarTexture, ensureAvatarTextures } from '../avatar/textures';
 import { hasLevel, getLevel, getLevelSet } from '../levels';
 import { CONNECTION_LOST, coopTimeLabel, roomLink } from '../net';
 import { playerColorCss } from '../render/BoardView';
@@ -140,19 +141,28 @@ export class LobbyScene extends Phaser.Scene {
     const left = cx - colW / 2 + 12;
     text(cx, y, `Joueurs (${order.length}/${lobby.size})`, small ? 16 : 18, MUTED);
     y += rowH;
-    const row = (label: string, color: number | null, textColor: string): void => {
+    // Portrait de chaque joueur (ses images de jeu sont préparées dès la salle d'attente).
+    const portraitW = (rowH - 2) * 0.8;
+    const row = (label: string, color: number | null, textColor: string, avatar?: AvatarConfig): void => {
       if (color !== null) this.add.rectangle(left + 9, y, 18, 18, color).setStrokeStyle(2, 0x000000, 0.6);
+      let textX = left + 30;
+      const key = avatar ? avatarTexture(this.textures, avatar, 'down', 'stand') : null;
+      if (key) {
+        this.add.image(textX + portraitW / 2, y + (rowH - 2) / 2, key).setOrigin(0.5, 1).setDisplaySize(portraitW, rowH - 2);
+        textX += portraitW + 8;
+      }
       this.add
-        .text(left + 30, y, label, { fontFamily: FONT, fontSize: `${fontSize}px`, color: textColor })
+        .text(textX, y, label, { fontFamily: FONT, fontSize: `${fontSize}px`, color: textColor })
         .setOrigin(0, 0.5);
       y += rowH;
     };
     order.forEach((p, i) => {
       const tags = [p.index === lobby.hostIndex ? 'hôte' : '', p.index === lobby.yourIndex ? 'toi' : ''].filter(Boolean);
       const color = Number.parseInt(playerColorCss(i).slice(1), 16);
-      row(tags.length ? `${p.name} (${tags.join(', ')})` : p.name, color, '#ffffff');
+      row(tags.length ? `${p.name} (${tags.join(', ')})` : p.name, color, '#ffffff', p.avatar);
     });
-    for (const p of absent) row(`${p.name} (reconnexion…)`, 0x555555, MUTED);
+    for (const p of absent) row(`${p.name} (reconnexion…)`, 0x555555, MUTED, p.avatar);
+    this.preloadAvatars(lobby);
     for (let i = order.length + absent.length; i < lobby.size; i++) row("En attente d'un joueur…", null, MUTED);
 
     y += 6;
@@ -209,6 +219,16 @@ export class LobbyScene extends Phaser.Scene {
     createButton(this, width / 2, height - 16 - btnH / 2, Math.min(260, colW), btnH, 'Quitter la salle', () => this.quit(), {
       fontSize: width < 600 ? 17 : 19,
     });
+  }
+
+  /** Prépare les images de jeu des joueurs ; la liste est redessinée quand elles arrivent. */
+  private preloadAvatars(lobby: LobbyMessage): void {
+    for (const p of lobby.players) {
+      if (!p.avatar) continue; // serveur d'une version sans avatars
+      void ensureAvatarTextures(this.textures, p.avatar).then((created) => {
+        if (created && !this.leaving && this.scene.isActive()) this.build();
+      });
+    }
   }
 
   // --- Actions -------------------------------------------------------------------

@@ -1,10 +1,12 @@
-// Menu d'accueil : Solo, salles en ligne (créer / rejoindre) et réglage du chrono.
+// Menu d'accueil : Solo, salles en ligne (créer / rejoindre), « Mon personnage » et réglage du chrono.
 // `?salle=CODE` dans l'URL ouvre directement « Rejoindre » avec ce code.
 
 import * as Phaser from 'phaser';
 import type { Room } from '@colyseus/sdk';
 import { COOP_DEFAULT_TIME_LIMIT_SEC, COOP_TIME_CHOICES_SEC, MAX_NAME_LENGTH, ROOM_CODE_LENGTH } from '@sokoban/core';
 import { codeFromUrl, coopTimeLabel, createRoom, joinRoom, loadCoopTime, loadPseudo, saveCoopTime, savePseudo } from '../net';
+import { loadAvatar } from '../avatar/storage';
+import { ensureAvatarTextures } from '../avatar/textures';
 import { RoomLink } from '../session/RoomLink';
 import { DomForm } from '../ui/DomForm';
 import { loadSave, MAX_TIME_SEC, MIN_TIME_SEC, writeSave } from '../save';
@@ -51,6 +53,9 @@ export class MenuScene extends Phaser.Scene {
       this.closeForm();
     });
     this.build();
+    // Son personnage est dessiné dès le menu : il est prêt quand la partie commence.
+    const avatar = loadAvatar();
+    if (avatar) void ensureAvatarTextures(this.textures, avatar);
 
     const urlCode = urlCodeHandled ? null : codeFromUrl(window.location.search);
     urlCodeHandled = true;
@@ -65,9 +70,12 @@ export class MenuScene extends Phaser.Scene {
     const src = bg.texture.getSourceImage();
     bg.setScale(Math.max(width / src.width, height / src.height));
 
-    const titleSize = Math.round(Math.max(32, Math.min(84, width * 0.09)));
+    // Écran bas (téléphone en paysage) : titre plus petit et plus haut pour que tout tienne.
+    const short = height < 520;
+    const titleSize = Math.round(Math.max(28, Math.min(84, width * 0.09, short ? height * 0.12 : 84)));
+    const titleY = short ? 10 + titleSize / 2 : height * 0.18;
     this.add
-      .text(width / 2, height * 0.18, 'Sokoban Arcade', {
+      .text(width / 2, titleY, 'Sokoban Arcade', {
         fontFamily: FONT,
         fontStyle: 'bold',
         fontSize: `${titleSize}px`,
@@ -78,15 +86,25 @@ export class MenuScene extends Phaser.Scene {
       .setOrigin(0.5);
 
     const btnW = Math.min(360, width - 48);
-    const btnH = Math.round(Math.max(44, Math.min(60, height * 0.08)));
-    let y = height * 0.38;
+    const btnH = Math.round(Math.max(40, Math.min(60, height * 0.08)));
+    const step = btnH * 1.25;
+    // Quatre boutons et le réglage du chrono : on remonte la colonne si l'écran est bas.
+    const needed = 3 * step + btnH * 1.6 + 56;
+    let y = Math.max(titleY + titleSize * 0.5 + btnH * 0.7, Math.min(height * 0.38, height - needed));
     createButton(this, width / 2, y, btnW, btnH, 'Solo', () => this.openSolo());
-    y += btnH * 1.3;
+    y += step;
     createButton(this, width / 2, y, btnW, btnH, 'Créer une salle', () => this.openCreate());
-    y += btnH * 1.3;
+    y += step;
     createButton(this, width / 2, y, btnW, btnH, 'Rejoindre', () => this.openJoin(''));
-    y += btnH * 1.7;
+    y += step;
+    createButton(this, width / 2, y, btnW, btnH, 'Mon personnage', () => this.openAvatar());
+    y += btnH * 1.6;
     this.buildSlider(width / 2, y, btnW);
+  }
+
+  private openAvatar(): void {
+    if (this.form) return;
+    this.scene.start('avatar');
   }
 
   private openSolo(): void {
@@ -150,7 +168,10 @@ export class MenuScene extends Phaser.Scene {
           const size = n === 3 || n === 4 ? n : 2;
           const timeLimitSec = COOP_TIME_CHOICES_SEC.find((t) => timeValue(t) === v.time) ?? COOP_DEFAULT_TIME_LIMIT_SEC;
           saveCoopTime(timeLimitSec);
-          this.connect(() => createRoom({ size, name, unlockedMain: this.save.unlockedMain, timeLimitSec }));
+          const avatar = loadAvatar();
+          this.connect(() =>
+            createRoom({ size, name, unlockedMain: this.save.unlockedMain, timeLimitSec, ...(avatar ? { avatar } : {}) }),
+          );
         },
         onCancel: () => this.closeForm(),
       }),
@@ -179,7 +200,8 @@ export class MenuScene extends Phaser.Scene {
         onSubmit: (v) => {
           const name = v.pseudo ?? '';
           savePseudo(name);
-          this.connect(() => joinRoom(v.code ?? '', name));
+          const avatar = loadAvatar();
+          this.connect(() => joinRoom(v.code ?? '', { name, ...(avatar ? { avatar } : {}) }));
         },
         onCancel: () => this.closeForm(),
       }),

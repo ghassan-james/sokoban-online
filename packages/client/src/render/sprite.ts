@@ -1,5 +1,11 @@
 // Mesures de sprites, sans Phaser : partie visible d'une image et taille d'affichage.
 
+/**
+ * Nom du cadre « partie visible » d'une texture de joueur. BoardView le crée en mesurant les
+ * anciennes images ; les avatars dessinés par le code le fournissent déjà (image entière).
+ */
+export const VISIBLE_FRAME = '__visible';
+
 /** Rectangle en pixels. */
 export interface Bounds {
   x: number;

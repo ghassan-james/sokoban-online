@@ -4,6 +4,7 @@
 
 import * as Phaser from 'phaser';
 import { hasLevel } from './levels';
+import { AvatarScene } from './scenes/AvatarScene';
 import { BootScene } from './scenes/BootScene';
 import { GameScene } from './scenes/GameScene';
 import { LevelPickerScene } from './scenes/LevelPickerScene';
@@ -27,7 +28,7 @@ const game = new Phaser.Game({
     width: '100%',
     height: '100%',
   },
-  scene: [new BootScene(startLevelId()), MenuScene, LevelPickerScene, LobbyScene, GameScene],
+  scene: [new BootScene(startLevelId()), MenuScene, LevelPickerScene, LobbyScene, GameScene, AvatarScene],
 });
 
 // F11 : plein écran (le geste de l'utilisateur est requis, d'où l'appel direct ici).

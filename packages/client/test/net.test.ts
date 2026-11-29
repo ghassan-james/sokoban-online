@@ -140,6 +140,15 @@ describe('createRoom / joinRoom', () => {
     expect(client.joinById).toHaveBeenCalledWith('ABC2D', { name: 'Zoé' });
   });
 
+  it('transmet l’avatar avec le pseudo', async () => {
+    const avatar = { skin: 1, hair: 2, hairColor: 3, outfit: 4, outfitColor: 5, accessory: 1 };
+    const client: MatchmakerLike = { create: vi.fn(async () => fakeRoom), joinById: vi.fn(async () => fakeRoom) };
+    await joinRoom('ABC2D', { name: ' Zoé ', avatar }, client);
+    expect(client.joinById).toHaveBeenCalledWith('ABC2D', { name: 'Zoé', avatar });
+    await createRoom({ size: 2, name: 'A', unlockedMain: 1, avatar }, client);
+    expect(client.create).toHaveBeenCalledWith('coop', { size: 2, name: 'A', unlockedMain: 1, avatar });
+  });
+
   it('traduit les erreurs en français', async () => {
     const failing = (message: string): MatchmakerLike => ({
       create: vi.fn(async () => {

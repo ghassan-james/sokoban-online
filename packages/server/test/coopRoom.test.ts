@@ -2,8 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
 import type { Room as SDKRoom } from '@colyseus/sdk';
 import {
+  AVATAR_PRESETS,
   ERRORS,
   ROOM_CODE_ALPHABET,
+  type AvatarConfig,
   type CreateOptions,
   type Dir,
   type GameState,
@@ -158,7 +160,7 @@ describe('CoopRoom', () => {
     expect(lobby.code).toBe(room.roomId);
     expect(lobby.hostIndex).toBe(0);
     expect(lobby.size).toBe(2);
-    expect(lobby.players).toEqual([{ index: 0, name: 'Alice', connected: true }]);
+    expect(lobby.players).toEqual([{ index: 0, name: 'Alice', connected: true, avatar: AVATAR_PRESETS[0]!.avatar }]);
   });
 
   it('refuse une taille invalide', async () => {
@@ -217,8 +219,9 @@ describe('CoopRoom', () => {
 
     const la = await ia.next<LevelMessage>('level');
     const lb = await ib.next<LevelMessage>('level');
-    expect(la).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 0, names: ['Alice', 'Bob'] });
-    expect(lb).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 1, names: ['Alice', 'Bob'] });
+    const avatars = [AVATAR_PRESETS[0]!.avatar, AVATAR_PRESETS[1]!.avatar];
+    expect(la).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 0, names: ['Alice', 'Bob'], avatars });
+    expect(lb).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 1, names: ['Alice', 'Bob'], avatars });
 
     const s1 = await ia.next<StateMessage>('state');
     const s2 = await ia.next<StateMessage>('state');
@@ -257,6 +260,31 @@ describe('CoopRoom', () => {
     expect(none.lobby.timeLimitSec).toBeNull();
     expect(none.st.state.ticksLeft).toBeNull();
     expect(none.st.state.status).toBe('playing');
+  });
+
+  it('avatars : validés à l’entrée, renvoyés à tous dans lobby et level', async () => {
+    const mine: AvatarConfig = { skin: 5, hair: 4, hairColor: 7, outfit: 3, outfitColor: 6, accessory: 4 };
+    const { room: a, box: ia } = await createRoom({ ...hostOptions, avatar: mine });
+    await ia.next<LobbyMessage>('lobby');
+    // Avatar en partie invalide : les champs faux prennent ceux du personnage de l'emplacement 1.
+    const bob = await colyseus.sdk.joinById(a.roomId, { name: 'Bob', avatar: { skin: 2, hair: 99, outfit: 'x', extra: 1 } } as never);
+    const ib = inbox(bob);
+    const fallback = AVATAR_PRESETS[1]!.avatar;
+    const expectedBob = { ...fallback, skin: 2 };
+    const lobby = await ib.next<LobbyMessage>('lobby');
+    expect(lobby.players.map((p) => p.avatar)).toEqual([mine, expectedBob]);
+    expect((await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2)).players[1]!.avatar).toEqual(expectedBob);
+    a.send('chooseLevel', { levelId: 'coop/001' });
+    await ia.next<LobbyMessage>('lobby', (m) => m.levelId === 'coop/001');
+    a.send('start', {});
+    expect((await ia.next<LevelMessage>('level')).avatars).toEqual([mine, expectedBob]);
+    expect((await ib.next<LevelMessage>('level')).avatars).toEqual([mine, expectedBob]);
+  });
+
+  it('avatar qui n’est pas un objet → personnage tout fait de l’emplacement', async () => {
+    const { room: a, box: ia } = await createRoom({ ...hostOptions, avatar: 'chat' as never });
+    expect((await ia.next<LobbyMessage>('lobby')).players[0]!.avatar).toEqual(AVATAR_PRESETS[0]!.avatar);
+    void a;
   });
 
   it('applique les intentions (collantes) du joueur', async () => {
@@ -509,6 +537,7 @@ describe('CoopRoom à 3', () => {
       playerCount: 3,
       yourIndex: 2,
       names: ['Alice', 'Bob', 'Carol'],
+      avatars: [0, 1, 2].map((i) => AVATAR_PRESETS[i]!.avatar),
     });
 
     // Coupure de C sans reconnexion automatique : on se reconnectera à la main plus tard.
@@ -525,6 +554,7 @@ describe('CoopRoom à 3', () => {
       playerCount: 2,
       yourIndex: 0,
       names: ['Alice', 'Bob'],
+      avatars: [0, 1].map((i) => AVATAR_PRESETS[i]!.avatar),
     });
     await ib.next<LevelMessage>('level', (m) => m.playerCount === 2);
 
@@ -535,6 +565,7 @@ describe('CoopRoom à 3', () => {
       playerCount: 2,
       yourIndex: -1,
       names: ['Alice', 'Bob'],
+      avatars: [0, 1].map((i) => AVATAR_PRESETS[i]!.avatar),
     });
     const s = await ic2.next<StateMessage>('state');
     expect(s.state.players).toHaveLength(2);

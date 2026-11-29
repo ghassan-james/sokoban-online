@@ -6,19 +6,21 @@
 // attendent ; un nouveau 'level' fait entrer tout le monde dans la partie suivante.
 
 import * as Phaser from 'phaser';
-import { nextLevelId } from '@sokoban/core';
-import type { ErrorMessage, GameEvent, GameState, LevelMessage, VotesMessage } from '@sokoban/core';
+import { AVATAR_PRESETS, DEFAULT_AVATAR, nextLevelId } from '@sokoban/core';
+import type { AvatarConfig, ErrorMessage, GameEvent, GameState, LevelMessage, VotesMessage } from '@sokoban/core';
 import { dpadReserve, InputController, type PadButton } from '../input';
 import { computeBoardLayout } from '../layout';
 import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
-import { BoardView } from '../render/BoardView';
+import { loadAvatar } from '../avatar/storage';
+import { avatarTexture, ensureAvatarTextures } from '../avatar/textures';
+import { BoardView, defaultPlayerTexture } from '../render/BoardView';
 import { loadSave, recordWin, writeSave } from '../save';
 import { endChoices, ignoreOnlineError, keepEndError } from '../session/endChoices';
 import { gateIntent } from '../session/intentGate';
 import { LocalSession } from '../session/LocalSession';
 import { INTERPOLATION_DELAY_MS, RemoteSession } from '../session/RemoteSession';
-import { gamePlayerNames, lobbyOrder, type RoomLink } from '../session/RoomLink';
+import { gamePlayerAvatars, gamePlayerNames, lobbyOrder, type RoomLink } from '../session/RoomLink';
 import type { Session } from '../session/Session';
 import { BACKGROUND_KEY } from '../themes';
 import { createButton, Dialog, FONT } from '../ui/Dialog';
@@ -49,6 +51,8 @@ export class GameScene extends Phaser.Scene {
   private unsubscribe: (() => void) | null = null;
   /** Partie en ligne (null en solo). */
   private online: { link: RoomLink; level: LevelMessage; names: string[] } | null = null;
+  /** Personnage de chaque joueur de la partie (par index dans GameState.players). */
+  private avatars: AvatarConfig[] = [];
   private onlineOffs: (() => void)[] = [];
   /** Fin de partie vue dans les 'state' (en ligne) : la boîte de fin reste jusqu'à une action. */
   private ended: 'won' | 'lost' | null = null;
@@ -87,12 +91,16 @@ export class GameScene extends Phaser.Scene {
     if (online) {
       const { link, level } = online;
       this.online = { link, level, names: gamePlayerNames(level, link.lobby) };
+      this.avatars = gamePlayerAvatars(level, link.lobby);
       // Niveau inconnu de ce client (versions différentes) : plateau de secours, create() repart au menu.
       const def = getLevel(hasLevel(level.levelId) ? level.levelId : 'coop/001');
       this.session = new RemoteSession(link, def, level.yourIndex, level.playerCount, undefined, link.lobby?.timeLimitSec);
     } else {
       this.online = null;
       this.session = new LocalSession(getLevel(data.levelId), loadSave().timeLimitSec);
+      // Solo : son propre personnage (les éventuels autres départs prennent des personnages tout faits).
+      const mine = loadAvatar() ?? DEFAULT_AVATAR;
+      this.avatars = this.session.state.players.map((_, i) => (i === 0 ? mine : AVATAR_PRESETS[i % AVATAR_PRESETS.length]!.avatar));
     }
   }
 
@@ -107,8 +115,15 @@ export class GameScene extends Phaser.Scene {
       // En ligne, un recul du joueur local peut n'être qu'une prédiction démentie : il attend un peu.
       deferStepBack: !!this.online,
       remoteDelayMs: this.online ? INTERPOLATION_DELAY_MS : 0,
+      // Avatars dessinés par le code ; tant que leurs textures ne sont pas prêtes, les anciennes images.
+      playerTexture: (player, facing, pose) => {
+        const avatar = this.avatars[player];
+        return (avatar && avatarTexture(this.textures, avatar, facing, pose)) ?? defaultPlayerTexture(player, facing, pose);
+      },
+      tintPlayers: false,
       now: this.now(),
     });
+    for (const avatar of this.avatars) void ensureAvatarTextures(this.textures, avatar);
     this.hud = new Hud(this, this.session.level);
     this.hud.setScore(loadSave().score);
     // Un spectateur ne contrôle personne : ni clavier, ni joystick tactile, ni manette.

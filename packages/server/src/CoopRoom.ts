@@ -7,6 +7,7 @@
 
 import { ErrorCode, Room, ServerError, type Client } from '@colyseus/core';
 import {
+  AVATAR_PRESETS,
   canStillWin,
   COOP_DEFAULT_TIME_LIMIT_SEC,
   COOP_TIME_CHOICES_SEC,
@@ -17,11 +18,13 @@ import {
   nextLevelId,
   NOT_ENOUGH_PLAYERS_RESTART_MS,
   RECONNECTION_SECONDS,
+  sanitizeAvatar,
   step,
   TICK_MS,
   unlockedAfterWin,
 } from '@sokoban/core';
 import type {
+  AvatarConfig,
   Dir,
   GameState,
   GameStatus,
@@ -74,6 +77,8 @@ type Phase = 'lobby' | 'playing' | 'restarting';
 interface Slot {
   sessionId: string;
   name: string;
+  /** Personnage du joueur, validé à l'entrée. */
+  avatar: AvatarConfig;
   connected: boolean;
   client: Client;
 }
@@ -159,8 +164,11 @@ export class CoopRoom extends Room {
     if (this.phase !== 'lobby') throw new ServerError(ErrorCode.APPLICATION_ERROR, ERRORS.gameInProgress);
     const index = this.slots.findIndex((s) => s === null);
     if (index < 0) throw new ServerError(ErrorCode.APPLICATION_ERROR, ERRORS.roomFull);
-    const name = cleanName(isRecord(options) ? options.name : undefined, `Joueur ${index + 1}`);
-    this.slots[index] = { sessionId: client.sessionId, name, connected: true, client };
+    const o = isRecord(options) ? options : {};
+    const name = cleanName(o.name, `Joueur ${index + 1}`);
+    // Avatar absent ou invalide : le personnage tout fait de cet emplacement (champ par champ).
+    const avatar = sanitizeAvatar(o.avatar, AVATAR_PRESETS[index % AVATAR_PRESETS.length]!.avatar);
+    this.slots[index] = { sessionId: client.sessionId, name, avatar, connected: true, client };
     this.updateHost();
     this.broadcastLobby();
   }
@@ -200,6 +208,7 @@ export class CoopRoom extends Room {
         playerCount: game.state.playerCount,
         yourIndex: game.gameSlots.indexOf(index), // -1 = spectateur
         names: this.gameNames(game.gameSlots),
+        avatars: this.gameAvatars(game.gameSlots),
       };
       client.send('level', msg);
     }
@@ -306,12 +315,13 @@ export class CoopRoom extends Room {
     };
     this.phase = 'playing';
     const names = this.gameNames(gameSlots);
+    const avatars = this.gameAvatars(gameSlots);
     gameSlots.forEach((slotIndex, yourIndex) => {
-      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex, names };
+      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex, names, avatars };
       this.slots[slotIndex]!.client.send('level', msg);
     });
     for (const slotIndex of spectators) {
-      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex: -1, names };
+      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex: -1, names, avatars };
       this.slots[slotIndex]!.client.send('level', msg);
     }
     this.setTimestep(() => this.guarded('tick', () => this.tick()), TICK_MS);
@@ -432,6 +442,13 @@ export class CoopRoom extends Room {
     return gameSlots.map((slotIndex, i) => this.slots[slotIndex]?.name ?? `Joueur ${i + 1}`);
   }
 
+  /** Personnages des joueurs de la partie (un emplacement libéré depuis prend son personnage tout fait). */
+  private gameAvatars(gameSlots: readonly number[]): AvatarConfig[] {
+    return gameSlots.map(
+      (slotIndex) => this.slots[slotIndex]?.avatar ?? { ...AVATAR_PRESETS[slotIndex % AVATAR_PRESETS.length]!.avatar },
+    );
+  }
+
   private slotIndexOf(client: Client): number {
     return this.slots.findIndex((s) => s !== null && s.sessionId === client.sessionId);
   }
@@ -463,7 +480,7 @@ export class CoopRoom extends Room {
       code: this.roomId,
       size: this.size,
       hostIndex: this.hostIndex,
-      players: this.slots.flatMap((s, index) => (s ? [{ index, name: s.name, connected: s.connected }] : [])),
+      players: this.slots.flatMap((s, index) => (s ? [{ index, name: s.name, connected: s.connected, avatar: s.avatar }] : [])),
       levelId: this.levelId,
       timeLimitSec: this.timeLimitSec,
     };

@@ -2,7 +2,8 @@
 // Il s'abonne une seule fois à tous les messages du serveur (aucun message perdu entre deux
 // scènes Phaser), mémorise le dernier 'lobby' et redistribue aux abonnés du moment.
 
-import type { LevelMessage, LobbyMessage, LobbyPlayer } from '@sokoban/core';
+import { AVATAR_PRESETS, sanitizeAvatar } from '@sokoban/core';
+import type { AvatarConfig, LevelMessage, LobbyMessage, LobbyPlayer } from '@sokoban/core';
 import type { MessageChannel } from './RemoteSession';
 
 type LeaveCallback = (code: number, reason?: string) => void;
@@ -139,7 +140,7 @@ export function lobbyOrder(lobby: LobbyMessage): LobbyPlayer[] {
 
 /** Pseudo de chaque joueur de la partie : envoyés par le serveur, sinon déduits de la salle. */
 export function gamePlayerNames(
-  level: Omit<LevelMessage, 'names'> & { names?: readonly string[] },
+  level: Omit<LevelMessage, 'names' | 'avatars'> & { names?: readonly string[] },
   lobby: LobbyMessage | null,
 ): string[] {
   const order = lobby ? lobbyOrder(lobby) : [];
@@ -147,4 +148,19 @@ export function gamePlayerNames(
     { length: level.playerCount },
     (_, i) => level.names?.[i] ?? order[i]?.name ?? `Joueur ${i + 1}`,
   );
+}
+
+/**
+ * Personnage de chaque joueur de la partie : envoyés par le serveur, sinon ceux de la salle,
+ * sinon le personnage tout fait de sa place. Toujours validés (serveur d'une autre version).
+ */
+export function gamePlayerAvatars(
+  level: Pick<LevelMessage, 'playerCount'> & { avatars?: readonly unknown[] },
+  lobby: LobbyMessage | null,
+): AvatarConfig[] {
+  const order = lobby ? lobbyOrder(lobby) : [];
+  return Array.from({ length: level.playerCount }, (_, i) => {
+    const fallback = AVATAR_PRESETS[i % AVATAR_PRESETS.length]!.avatar;
+    return sanitizeAvatar(level.avatars?.[i] ?? order[i]?.avatar, fallback);
+  });
 }

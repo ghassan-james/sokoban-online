@@ -20,7 +20,8 @@ import {
   turnPivot,
   TURN_PIVOT_MS,
 } from './motion';
-import { alphaBounds, fitInBox } from './sprite';
+import { playerPose, type AvatarPose } from '../avatar/frames';
+import { alphaBounds, fitInBox, VISIBLE_FRAME } from './sprite';
 
 /** Teintes des joueurs 2 à 4 (le joueur 1 garde ses couleurs). */
 export const PLAYER_TINTS = [0xffffff, 0x4fc3ff, 0x7cff6b, 0xffd15c] as const;
@@ -42,10 +43,11 @@ const FACING_SPRITE: Record<Dir, string> = {
 };
 
 /**
- * Clé de texture d'un joueur selon son index et sa direction : point d'entrée des avatars.
- * Le rendu l'appelle à chaque image ; une autre fonction peut être passée à BoardView.
+ * Clé de texture d'un joueur selon son index, sa direction et sa pose (debout, clignement,
+ * marche 0 à 3, pousse) : point d'entrée des avatars. Le rendu l'appelle à chaque image.
+ * Les anciennes images n'ont qu'une pose par direction.
  */
-export type PlayerTextureFn = (player: number, facing: Dir) => string;
+export type PlayerTextureFn = (player: number, facing: Dir, pose: AvatarPose) => string;
 export const defaultPlayerTexture: PlayerTextureFn = (_player, facing) => FACING_SPRITE[facing];
 
 /**
@@ -60,7 +62,7 @@ const DEPTH = { frame: 0, floor: 1, goal: 2, objectsMin: 10, objectsMax: 40, lab
 const PLAYER_WIDTH = 1;
 const PLAYER_HEIGHT = 1.25;
 /** Nom du cadre « partie visible » ajouté aux textures des joueurs. */
-const TRIM_FRAME = '__visible';
+const TRIM_FRAME = VISIBLE_FRAME;
 /** Marge du contour des caisses, en px. */
 const BOX_MARGIN = 4;
 /** Le joueur garde sa pose « pousse » un court instant après la fin de la glisse. */
@@ -132,6 +134,8 @@ export interface BoardViewOptions {
    */
   remoteDelayMs?: number;
   playerTexture?: PlayerTextureFn;
+  /** Teinte des joueurs 2 à 4 (anciennes images identiques) ; false avec des avatars, déjà distincts. */
+  tintPlayers?: boolean;
   /** Instant de départ (même horloge que update), pour le minuteur de repos. */
   now?: number;
 }
@@ -210,8 +214,8 @@ export class BoardView {
       this.boxes.push({ img, track: new Track(b.x, b.y), bounceAt: null });
     }
     for (const p of state.players) {
-      const img = add.image(0, 0, this.playerTexture(p.id, p.facing)).setOrigin(0.5, 1);
-      if (p.id > 0) img.setTint(PLAYER_TINTS[p.id] ?? 0xffffff);
+      const img = add.image(0, 0, this.playerTexture(p.id, p.facing, 'stand')).setOrigin(0.5, 1);
+      if (p.id > 0 && (options.tintPlayers ?? true)) img.setTint(PLAYER_TINTS[p.id] ?? 0xffffff);
       this.players.push({
         img,
         track: new Track(p.x, p.y),
@@ -441,6 +445,7 @@ export class BoardView {
       let lift = 0;
       let angle = 0;
       let lean = 0;
+      let blink = false;
       if (moving) {
         const bob = stepBob(m.travel % 1);
         const side = Math.floor(m.travel) % 2 === 0 ? 1 : -1;
@@ -451,9 +456,11 @@ export class BoardView {
       } else {
         const idle = idlePose(now - m.lastMovedAt, now, i);
         sy = idle.breath * (idle.blink ? 0.985 : 1);
+        blink = idle.blink;
         angle = idle.fidget;
       }
-      if (m.pushing && now - m.lastMovedAt < PUSH_POSE_HOLD_MS) {
+      const pushPose = m.pushing && now - m.lastMovedAt < PUSH_POSE_HOLD_MS;
+      if (pushPose) {
         // Pose « pousse » : penché vers la caisse.
         const [dx] = DELTA[m.facing];
         if (dx !== 0) angle = 0.16 * dx;
@@ -466,7 +473,7 @@ export class BoardView {
       sx *= turnPivot(now - m.turnAt);
 
       const shake = i === this.localPlayer ? shakeOffset(now - m.shakeAt) : 0;
-      const key = this.playerTexture(i, m.facing);
+      const key = this.playerTexture(i, m.facing, playerPose({ pushing: pushPose, moving, travel: m.travel, blink }));
       const frame = this.visibleFrame(key);
       const fit = fitInBox(frame.w, frame.h, tile * PLAYER_WIDTH, tile * PLAYER_HEIGHT);
       m.img

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { LobbyMessage } from '@sokoban/core';
-import { gamePlayerNames, lobbyOrder, RoomLink, type RoomLike } from '../src/session/RoomLink';
+import { AVATAR_PRESETS, type AvatarConfig, type LobbyMessage } from '@sokoban/core';
+import { gamePlayerAvatars, gamePlayerNames, lobbyOrder, RoomLink, type RoomLike } from '../src/session/RoomLink';
 
 type LeaveCb = (code: number, reason?: string) => void;
 
@@ -36,14 +36,17 @@ function fakeRoom() {
   };
 }
 
+const AV_ALICE: AvatarConfig = { skin: 5, hair: 5, hairColor: 5, outfit: 5, outfitColor: 5, accessory: 4 };
+const AV_DAN: AvatarConfig = { skin: 0, hair: 1, hairColor: 2, outfit: 3, outfitColor: 4, accessory: 0 };
+
 const LOBBY: LobbyMessage = {
   code: 'ABC2D',
   size: 4,
   hostIndex: 0,
   players: [
-    { index: 0, name: 'Alice', connected: true },
-    { index: 2, name: 'Carol', connected: false },
-    { index: 3, name: 'Dan', connected: true },
+    { index: 0, name: 'Alice', connected: true, avatar: AV_ALICE },
+    { index: 2, name: 'Carol', connected: false, avatar: AV_DAN },
+    { index: 3, name: 'Dan', connected: true, avatar: AV_DAN },
   ],
   levelId: 'coop/001',
   timeLimitSec: 600,
@@ -132,6 +135,17 @@ describe('ordre des joueurs', () => {
       'Joueur 1',
       'Joueur 2',
       'Joueur 3',
+    ]);
+  });
+
+  it('gamePlayerAvatars : avatars du serveur, sinon de la salle, sinon tout faits ; toujours validés', () => {
+    const level = { playerCount: 2 };
+    expect(gamePlayerAvatars({ ...level, avatars: [AV_DAN, AV_ALICE] }, LOBBY)).toEqual([AV_DAN, AV_ALICE]);
+    expect(gamePlayerAvatars(level, LOBBY)).toEqual([AV_ALICE, AV_DAN]);
+    expect(gamePlayerAvatars({ playerCount: 3 }, null)).toEqual([0, 1, 2].map((i) => AVATAR_PRESETS[i]!.avatar));
+    expect(gamePlayerAvatars({ ...level, avatars: [{ skin: 42 }, 'x'] }, null)).toEqual([
+      AVATAR_PRESETS[0]!.avatar,
+      AVATAR_PRESETS[1]!.avatar,
     ]);
   });
 });

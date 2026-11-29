@@ -1,6 +1,7 @@
 // Protocole réseau de la salle coopérative, partagé par le client et le serveur.
 // Les messages circulent en JSON simple (pas de synchronisation @colyseus/schema).
 
+import type { AvatarConfig } from './avatar';
 import type { Dir, GameEvent, GameState } from './types';
 
 /** Nom de la salle Colyseus. */
@@ -33,11 +34,15 @@ export interface CreateOptions {
   unlockedMain: number;
   /** Temps de la partie choisi par l'hôte (valeur de COOP_TIME_CHOICES_SEC ; sinon 600). */
   timeLimitSec?: number | null;
+  /** Personnage de l'hôte (validé par sanitizeAvatar ; absent ou invalide → personnage tout fait). */
+  avatar?: AvatarConfig;
 }
 
 /** Options de `client.joinById(code, …)`. */
 export interface JoinOptions {
   name: string;
+  /** Personnage du joueur (validé par sanitizeAvatar ; absent ou invalide → personnage tout fait). */
+  avatar?: AvatarConfig;
 }
 
 // --- client → serveur ------------------------------------------------------
@@ -63,6 +68,8 @@ export interface LobbyPlayer {
   index: number;
   name: string;
   connected: boolean;
+  /** Personnage du joueur (déjà validé par le serveur). */
+  avatar: AvatarConfig;
 }
 
 export interface LobbyMessage {
@@ -84,6 +91,8 @@ export interface LevelMessage {
   yourIndex: number;
   /** Pseudos des joueurs de la partie, par index dans `GameState.players`. */
   names: string[];
+  /** Personnages des joueurs de la partie, par index dans `GameState.players`. */
+  avatars: AvatarConfig[];
 }
 
 export interface StateMessage {

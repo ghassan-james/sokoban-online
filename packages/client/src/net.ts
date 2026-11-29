@@ -168,13 +168,17 @@ export async function createRoom(opts: CreateOptions, client: MatchmakerLike = d
   }
 }
 
-/** Rejette avec un message français (« Salle introuvable », « Salle pleine ou partie déjà en cours »…). */
-export async function joinRoom(code: string, name: string, client: MatchmakerLike = defaultClient()): Promise<Room> {
+/**
+ * Rejette avec un message français (« Salle introuvable », « Salle pleine ou partie déjà en cours »…).
+ * `player` : le pseudo seul, ou le pseudo et l'avatar.
+ */
+export async function joinRoom(code: string, player: string | JoinOptions, client: MatchmakerLike = defaultClient()): Promise<Room> {
   const roomId = normalizeCode(code);
   if (!isValidCode(roomId)) throw new Error(ERRORS.roomNotFound);
+  const opts: JoinOptions = typeof player === 'string' ? { name: player } : player;
   try {
     return await withTimeout(
-      client.joinById(roomId, { name: cleanName(name) }),
+      client.joinById(roomId, { ...opts, name: cleanName(opts.name) }),
       CONNECT_TIMEOUT_MS,
       ERRORS.connectionFailed,
       leaveLate,
