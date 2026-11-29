@@ -50,6 +50,29 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
 
    Chaque étape aura son propre plan.
 
+## Chantier en cours de conception (avec Ghassan, pas en autonomie)
+
+**Mouvements fluides, latence et nouveau design.** Ghassan a choisi l'**option A, la « grille fluide »** :
+- le jeu reste sur une grille ;
+- le perso glisse en continu avec une animation de marche ;
+- la marche en diagonale est permise sans couper les coins ;
+- les poussées se font seulement en ligne droite ;
+- les sprites remplissent les cases, sans espace vide ;
+- l'ambiance est douce, dans l'esprit de Pokémon ou d'Animal Crossing, mais avec des graphismes **originaux**.
+
+En coop, le but est de réduire la latence (prédiction côté client). La conception n'est pas finie : il manque la suite des questions, puis le document de conception à faire approuver par Ghassan. **Aucune IA ne doit coder ce chantier tant que le document n'est pas approuvé.**
+
+## File de tâches autonomes
+
+Ce sont des petites tâches sûres, qu'une IA peut faire seule, dans l'ordre. Pour chacune : une branche `auto/<nom>`, des tests, une pull request. Ne jamais fusionner soi-même.
+
+- [ ] Serveur : nettoyer les pseudos (retirer les retours à la ligne et les caractères de contrôle, réduire les espaces multiples) dans `cleanName` de `packages/server/src/CoopRoom.ts`, avec un test.
+- [ ] Serveur : remplacer `MAX_MAIN_LEVELS = 140`, écrit en dur dans `CoopRoom.ts`, par le nombre de niveaux `main/*` chargés.
+- [ ] Core : `parseLevel` doit refuser une clé d'en-tête en double, avec un test.
+- [ ] Core : n'émettre `boxOnGoal` que si la caisse n'était pas déjà sur un objectif avant le mouvement, avec un test.
+- [ ] Core : ajouter un test qui résout `coop/001` à 4 joueurs.
+- [ ] Client : au démarrage, ne précharger que le thème du monde du niveau demandé, et charger les autres à la demande.
+
 ## Décisions prises en route
 
 Ces décisions ne figurent pas toutes dans le document de conception.
@@ -83,4 +106,4 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 
 Copie ce message au début de la conversation :
 
-> Tu reprends le projet Sokoban Online dans `C:\Users\976gh\Downloads\sokoban-online`, sur la branche `dev/phases-1-2`. Lis d'abord `docs/REPRISE.md`, puis le document de conception et le plan qu'il cite. Réponds-moi en français. Commence par la première entrée de la section « Ce qu'il reste à faire » de `docs/REPRISE.md`. Fais passer `npm test` et `npm run typecheck` avant chaque commit. Ne pousse rien sur GitHub et ne crée aucun compte sans me demander.
+> Tu reprends le projet Sokoban Online dans `C:\Users\976gh\Downloads\sokoban-online` (dépôt GitHub `ghassan-james/sokoban-online`). Lis `AGENTS.md`, puis `docs/REPRISE.md`, et suis leurs règles. Réponds-moi en français. Prends la prochaine tâche indiquée, travaille sur une branche, fais passer `npm test` et `npm run typecheck`, puis ouvre une pull request. Ne pousse jamais sur `main` et ne crée aucun compte sans me demander.
