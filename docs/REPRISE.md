@@ -56,7 +56,12 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
 - Plan : `docs/superpowers/plans/2026-11-29-grille-fluide.md`.
 - État au 29/11 :
   - Tâches 1 et 2 faites et relues.
-  - Tâche 3 (prédiction locale) faite, et sa correction aussi (avance d'un RTT complet, placement de chaque intention à son tick). **La relecture de cette correction n'était pas terminée** au moment de la mise en ligne.
+  - Tâche 3 (prédiction locale) faite, et sa correction aussi (avance d'un RTT complet, placement de chaque intention à son tick). Sa relecture est terminée et **validée** (aucun problème important).
+  - Notes pour la tâche 4, issues de la relecture :
+    - différer d'environ 70 ms un recul d'une case contre le sens de la marche, puis le faire glisser s'il persiste ;
+    - passer à `othersView` la même horloge `performance.now()` que la session ;
+    - ignorer les états reçus par l'ancienne session une fois qu'un nouveau message `level` est arrivé (cas d'un onglet masqué) ;
+    - en option : faire expirer après environ 3 s les échantillons de RTT trop vieux.
   - **Tâche 4 à faire** : glisse continue, sprites pleins, pose « pousse », effets, saisie en 8 directions (combinaisons de touches et joystick tactile), affichage des autres joueurs via `othersView`, chrono et statut lus depuis l'état serveur, lissage des corrections.
 - La version en ligne contient les tâches 1 à 3. La diagonale existe dans les règles mais ne se joue pas encore : la saisie reste en 4 directions jusqu'à la tâche 4.
 - Ensuite : partie 2 (avatars personnalisables), puis partie 3 (refonte visuelle). Chacune a sa section dans le document de conception, mais pas encore de plan.
