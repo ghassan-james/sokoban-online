@@ -1,0 +1,87 @@
+# Reprendre le projet Sokoban Online
+
+Ce fichier sert à reprendre le travail, avec Claude dans une nouvelle session ou avec une autre IA. Il résume où en est le projet et ce qu'il reste à faire.
+
+État au 29/11/2026 : branche `dev/phases-1-2`. La branche `main` ne contient que les documents.
+
+## Documents de référence (à lire dans cet ordre)
+
+1. `docs/superpowers/specs/2026-11-29-sokoban-online-design.md` : le **document de conception**. C'est lui qui fait foi en cas de doute.
+2. `docs/superpowers/plans/2026-11-29-sokoban-online-phases-1-2.md` : le **plan des étapes 1 et 2**, découpé en tâches 1 à 11.
+3. Ce fichier, pour l'état actuel.
+
+## Ce qui est fait
+
+Tâches 1 à 6 et 8 à 10 du plan. Chacune a été relue, et 277 tests passent.
+
+| Paquet | Contenu |
+|---|---|
+| `packages/core` | Les règles pures : format de niveau, `step` (poussées, chaînes de joueurs, caisses lourdes, conflits), chrono et protocole coop partagé |
+| `packages/client` | Le jeu Phaser 4 : solo (menus, choix des niveaux, sauvegarde, pause) et coop en ligne (salle, lien `?salle=CODE`, spectateurs) |
+| `packages/server` | La salle coop Colyseus 0.18 : codes à 5 caractères, 10 ticks/s, reconnexion 60 s, vote pour recommencer |
+| `levels/` | 140 niveaux convertis depuis la version Python (le niveau 4 et son miroir 105 sont corrigés), plus 3 niveaux coop de démo |
+| `tools/legacy/` | Scripts Python de conversion des niveaux et des images |
+
+## Lancer le projet
+
+Il faut Node.js 26 LTS.
+
+```bash
+npm install
+npm test
+npm run typecheck
+npm run dev -w @sokoban/client     # jeu : http://localhost:5173  (?niveau=main/004 pour lancer un niveau précis)
+npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
+```
+
+## Ce qu'il reste à faire, dans l'ordre
+
+1. **Corrections demandées par la relecture finale** (avant de fusionner dans `main`) :
+   - `packages/server/src/CoopRoom.ts` (`checkVotes`, `handleRestartVote`) : les spectateurs comptent dans le seuil du vote pour recommencer, mais ils ne peuvent pas voter. Une partie peut donc rester bloquée. Il faut compter uniquement les joueurs présents dans `game.gameSlots`, ignorer les votes des autres, et ajouter un test.
+   - `packages/server/package.json` : `tsx` doit passer dans `dependencies`, car le script `start` en a besoin en production.
+   - `packages/client/src/scenes/GameScene.ts` : ignorer les flèches quand un menu ou la pause est ouvert. Aujourd'hui, le joueur bouge derrière le menu en coop, et fait un pas au moment de la reprise en solo.
+2. **Tests à la main dans le navigateur** :
+   - Solo : jouer le niveau 1 en entier, puis le niveau 4 corrigé. Vérifier la pause, la victoire, la défaite, le redimensionnement de la fenêtre et la sauvegarde.
+   - Coop avec deux onglets : créer une salle, la rejoindre par le lien, jouer `coop/001` jusqu'à la victoire, fermer un onglet en pleine partie, voter pour recommencer.
+3. **Tâche 7, mise en ligne du jeu** : créer le dépôt public `ghassan-james/sokoban-online` (avec l'accord de Ghassan), puis le déployer sur GitHub Pages avec `BASE_PATH=/sokoban-online/`.
+4. **Tâche 11, mise en ligne du serveur** : c'est Ghassan qui crée le compte Render. Fixer la version de Node, et faire échouer le build Pages si `VITE_SERVER_URL` est vide.
+5. **Étapes suivantes du document de conception** :
+   - étape 3 : pouvoirs, objets, obstacles, mort et fantômes ;
+   - étape 4 : solveur et refonte des niveaux ;
+   - étape 5 : nouveau look, à décider sur maquettes ;
+   - étape 6 : préparation pour le grand public.
+
+   Chaque étape aura son propre plan.
+
+## Décisions prises en route
+
+Ces décisions ne figurent pas toutes dans le document de conception.
+
+- Les joueurs morts ou déconnectés sont des **fantômes** : ils n'occupent aucune case et ne peuvent pas être poussés.
+- Une case occupée par un joueur qui part au même tick compte quand même comme occupée. Ce choix rend la résolution indépendante de l'ordre des joueurs.
+- Si deux poussées visent le même élément au même tick, toutes les deux échouent.
+- Un joueur poussé par un coéquipier prend lui aussi le délai entre deux déplacements.
+- Sur environ 55 niveaux très serrés, les départs des joueurs 2 à 4 sont placés « au mieux », parfois dans des recoins. C'est **provisoire**, à revoir à l'étape 4 avec le solveur. Pour le coop, il vaut mieux utiliser les niveaux `coop/*` en attendant.
+- Pour retirer les 2 caisses en trop du niveau 4 et du niveau 105, on a mesuré les distances en traitant les caisses comme du sol.
+- Les bordures des thèmes sont compressées en 256 couleurs, pour que le dossier d'images tienne sous 8 Mo.
+- Côté serveur, `yourIndex: -1` désigne un **spectateur** : un joueur revenu après un redémarrage qui s'est fait sans lui, ou un joueur en trop.
+- Colyseus ne fait pas la différence entre une salle pleine et une partie en cours. Le message affiché est donc « Salle pleine ou partie déjà en cours ».
+- La partie coop utilise toujours un chrono de 180 s, sauf si le niveau en fixe un.
+- Après le départ de l'hôte, la salle garde la progression (`unlockedMain`) de celui qui l'a créée.
+
+## Petits défauts connus, non bloquants
+
+- Le parseur de niveaux écrase silencieusement une clé d'en-tête en double.
+- L'événement `boxOnGoal` se déclenche aussi quand une caisse passe d'un objectif à un autre.
+- Les 7 mondes sont tous préchargés au démarrage (3,9 Mo).
+- Il n'y a pas de test de partie à 4 joueurs.
+- Les pseudos peuvent contenir des retours à la ligne (à nettoyer côté serveur).
+- Aucune limite de création de salles par adresse IP (à ajouter avant une sortie publique).
+- `MAX_MAIN_LEVELS = 140` est écrit en dur dans `CoopRoom.ts`.
+- `express` et `@colyseus/tools` sont des dépendances inutilisées.
+
+## Pour une autre IA
+
+Copie ce message au début de la conversation :
+
+> Tu reprends le projet Sokoban Online dans `C:\Users\976gh\Downloads\sokoban-online`, sur la branche `dev/phases-1-2`. Lis d'abord `docs/REPRISE.md`, puis le document de conception et le plan qu'il cite. Réponds-moi en français. Commence par la première entrée de la section « Ce qu'il reste à faire » de `docs/REPRISE.md`. Fais passer `npm test` et `npm run typecheck` avant chaque commit. Ne pousse rien sur GitHub et ne crée aucun compte sans me demander.
