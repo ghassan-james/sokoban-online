@@ -89,6 +89,49 @@ describe('RemoteSession', () => {
     expect(room.send).toHaveBeenCalledWith('restartVote', {});
   });
 
+  it("après un nouveau 'level', les 'state' suivants sont ignorés (ancienne partie)", () => {
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2);
+    const cb = vi.fn();
+    s.onChange(cb);
+    emit('level', { levelId: 'test/coop', playerCount: 2, yourIndex: 0 });
+    emit('state', { state: laterState(s.state), events: [], acks: [0, 0] });
+    expect(cb).not.toHaveBeenCalled();
+    expect(s.serverState.tick).toBe(0);
+  });
+
+  it('serverState : le dernier état reçu, sans la prédiction ; now() lit l’horloge de la session', () => {
+    let now = 1234;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    const next = laterState(s.state);
+    emit('state', { state: next, events: [], acks: [0, 0] });
+    expect(s.serverState).toBe(next);
+    expect(s.state.tick).toBeGreaterThan(next.tick);
+    expect(s.now()).toBe(1234);
+    now = 2000;
+    expect(s.now()).toBe(2000);
+  });
+
+  it('les mesures de RTT de plus de 3 s sont oubliées à la mesure suivante', () => {
+    let now = 0;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    const base = createState(LEVEL, 2, 180);
+    emit('state', { state: base, events: [], acks: [0, 0] });
+    // Première mesure : 40 ms.
+    s.setIntent('right');
+    now += 40;
+    emit('state', { state: { ...base, tick: 1 }, events: [], acks: [1, 0] });
+    expect(s.rttMs).toBe(40);
+    // 4 s plus tard, le réseau s'est dégradé : 200 ms.
+    now += 4000;
+    s.setIntent(null);
+    now += 200;
+    emit('state', { state: { ...base, tick: 85 }, events: [], acks: [2, 0] });
+    expect(s.rttMs).toBe(200);
+  });
+
   it("une intention envoyée modifie session.state avant toute réponse du serveur", () => {
     let now = 0;
     const { room, emit } = fakeRoom();

@@ -34,6 +34,8 @@ const MAX_AHEAD_TICKS = 18;
 const INITIAL_RTT_MS = 100;
 /** Le RTT estimé est le minimum des dernières mesures valides. */
 const RTT_WINDOW = 8;
+/** Une mesure plus vieille que ça est oubliée à l'arrivée d'une nouvelle (la plus récente reste). */
+const RTT_SAMPLE_MAX_AGE_MS = 3000;
 /** Nombre d'états récents servant à estimer la ligne d'arrivée sans gigue (1 s). */
 const ARRIVAL_WINDOW = 20;
 /**
@@ -49,6 +51,12 @@ const SNAPSHOT_HISTORY_MS = 1000;
 /** Intention envoyée : `expectWait` si la recharge prédite devait la retarder côté serveur. */
 interface SentIntent extends PendingIntent {
   expectWait: boolean;
+}
+
+/** Mesure datée (ms, horloge de la session). */
+interface Sample {
+  ms: number;
+  at: number;
 }
 
 interface Snapshot {
@@ -77,9 +85,9 @@ export class RemoteSession implements Session {
    * Dernières mesures de RTT valides (ms), au plus RTT_WINDOW : délai entre l'envoi d'une
    * intention et la réception de son accusé. Chacune inclut l'attente du tick serveur suivant.
    */
-  private rttSamples: number[] = [];
+  private rttSamples: Sample[] = [];
   /** Mêmes mesures, l'accusé étant daté par la ligne d'arrivée des états (sans gigue au retour). */
-  private leadSamples: number[] = [];
+  private leadSamples: Sample[] = [];
   /** Écarts récents (réception - tick * TICK_MS) : leur minimum donne la ligne d'arrivée des états. */
   private arrivals: number[] = [];
   /**
@@ -91,8 +99,14 @@ export class RemoteSession implements Session {
   /** Instant (horloge de la session) auquel `leadMs` a été calculé ; l'avance croît ensuite avec le temps. */
   private leadAt = 0;
   private snapshots: Snapshot[] = [];
+  /**
+   * Un nouveau 'level' est arrivé : cette session appartient à la partie précédente (la scène
+   * va être relancée, peut-être tard si l'onglet est masqué) ; ses 'state' suivants sont ignorés.
+   */
+  private stale = false;
   private readonly listeners = new Set<ChangeListener>();
   private readonly offState: () => void;
+  private readonly offLevel: () => void;
 
   /** `localPlayer` = -1 : spectateur (voit la partie sans contrôler personne). */
   constructor(
@@ -107,10 +121,23 @@ export class RemoteSession implements Session {
     this.server = createState(level, count, level.timeLimitSec ?? COOP_DEFAULT_TIME_LIMIT_SEC);
     this.current = this.server;
     this.offState = room.onMessage('state', (msg: StateMessage) => this.receive(msg));
+    this.offLevel = room.onMessage('level', () => {
+      this.stale = true;
+    });
   }
 
   get state(): GameState {
     return this.current;
+  }
+
+  /** Dernier état reçu du serveur : chrono et statut affichés viennent de lui. */
+  get serverState(): GameState {
+    return this.server;
+  }
+
+  /** Horloge de la session (ms) : celle à passer à `othersView` et au rendu. */
+  now(): number {
+    return this.clock();
   }
 
   get spectator(): boolean {
@@ -119,7 +146,7 @@ export class RemoteSession implements Session {
 
   /** RTT estimé (minimum des dernières mesures valides), en ms. */
   get rttMs(): number {
-    return this.rttSamples.length > 0 ? Math.min(...this.rttSamples) : INITIAL_RTT_MS;
+    return this.rttSamples.length > 0 ? Math.min(...this.rttSamples.map((s) => s.ms)) : INITIAL_RTT_MS;
   }
 
   /** Ticks d'avance de l'état prédit sur le dernier état serveur. */
@@ -213,13 +240,15 @@ export class RemoteSession implements Session {
 
   dispose(): void {
     this.offState();
+    this.offLevel();
     this.listeners.clear();
   }
 
   private receive(msg: StateMessage): void {
     const state = msg?.state;
-    // Message d'une autre partie (redémarrage à un nombre de joueurs différent) : ignoré.
-    if (!state || state.players.length !== this.server.players.length) return;
+    // Message d'une autre partie (redémarrage à un nombre de joueurs différent, ou après un
+    // nouveau 'level') : ignoré.
+    if (this.stale || !state || state.players.length !== this.server.players.length) return;
     const now = this.clock();
     const prevHorizon = this.synced ? this.horizonTick : null;
     /** Position continue (ms, échelle des ticks serveur) de l'horizon précédent, à cet instant. */
@@ -248,10 +277,8 @@ export class RemoteSession implements Session {
       // Une direction retenue par la recharge retarde son accusé et celui des suivantes : pas de mesure.
       const sample = now - last.sentAt;
       if (!acked.some((i) => i.expectWait) && Number.isFinite(sample) && sample >= 0) {
-        this.rttSamples.push(sample);
-        if (this.rttSamples.length > RTT_WINDOW) this.rttSamples.shift();
-        this.leadSamples.push(anchor - last.sentAt);
-        if (this.leadSamples.length > RTT_WINDOW) this.leadSamples.shift();
+        pushSample(this.rttSamples, { ms: sample, at: now });
+        pushSample(this.leadSamples, { ms: anchor - last.sentAt, at: now });
       }
     }
 
@@ -296,8 +323,9 @@ export class RemoteSession implements Session {
   private targetLeadMs(): number {
     let lead = INITIAL_RTT_MS;
     if (this.leadSamples.length > 0) {
-      const min = Math.min(...this.leadSamples);
-      const low = Math.max(...this.leadSamples) - TICK_MS;
+      const values = this.leadSamples.map((s) => s.ms);
+      const min = Math.min(...values);
+      const low = Math.max(...values) - TICK_MS;
       lead = low < min ? (low + min) / 2 : min - TICK_MS / 2;
     }
     return Math.min(MAX_ESTIMATED_AHEAD_TICKS * TICK_MS, Math.max(0, lead));
@@ -328,6 +356,12 @@ export class RemoteSession implements Session {
     const state = this.current;
     for (const cb of [...this.listeners]) cb(state, events);
   }
+}
+
+/** Ajoute une mesure : au plus RTT_WINDOW, et plus aucune de plus de RTT_SAMPLE_MAX_AGE_MS. */
+function pushSample(samples: Sample[], sample: Sample): void {
+  samples.push(sample);
+  while (samples.length > RTT_WINDOW || samples[0]!.at < sample.at - RTT_SAMPLE_MAX_AGE_MS) samples.shift();
 }
 
 /** Même case pour le joueur local. */

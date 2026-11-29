@@ -8,7 +8,7 @@
 import * as Phaser from 'phaser';
 import { nextLevelId } from '@sokoban/core';
 import type { ErrorMessage, GameEvent, GameState, LevelMessage, VotesMessage } from '@sokoban/core';
-import { dpadReserve, InputController } from '../input';
+import { dpadReserve, InputController, type PadButton } from '../input';
 import { computeBoardLayout } from '../layout';
 import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
@@ -17,7 +17,7 @@ import { loadSave, recordWin, writeSave } from '../save';
 import { endChoices, ignoreOnlineError, keepEndError } from '../session/endChoices';
 import { gateIntent } from '../session/intentGate';
 import { LocalSession } from '../session/LocalSession';
-import { RemoteSession } from '../session/RemoteSession';
+import { INTERPOLATION_DELAY_MS, RemoteSession } from '../session/RemoteSession';
 import { gamePlayerNames, lobbyOrder, type RoomLink } from '../session/RoomLink';
 import type { Session } from '../session/Session';
 import { BACKGROUND_KEY } from '../themes';
@@ -102,16 +102,23 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     this.background = this.add.image(0, 0, BACKGROUND_KEY).setDepth(-10);
-    this.board = new BoardView(this, this.session.level, this.session.state);
+    this.board = new BoardView(this, this.session.level, this.session.state, {
+      localPlayer: this.session.localPlayer,
+      // En ligne, un recul du joueur local peut n'être qu'une prédiction démentie : il attend un peu.
+      deferStepBack: !!this.online,
+      remoteDelayMs: this.online ? INTERPOLATION_DELAY_MS : 0,
+      now: this.now(),
+    });
     this.hud = new Hud(this, this.session.level);
     this.hud.setScore(loadSave().score);
-    // Un spectateur ne contrôle personne : ni clavier ni croix tactile.
+    // Un spectateur ne contrôle personne : ni clavier, ni joystick tactile, ni manette.
     this.controls = this.spectator ? null : new InputController(
           this,
           gateIntent(
             () => this.dialogKind !== null,
             (dir) => this.session.setIntent(dir),
           ),
+          (button) => this.onPadButton(button),
         );
 
     this.unsubscribe = this.session.onChange((state, events) => this.handleChange(state, events));
@@ -128,21 +135,29 @@ export class GameScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
     if (this.online) this.setupOnline();
     this.relayout();
-    this.hud.update(this.session.state);
+    this.hud.update(this.session.serverState);
+  }
+
+  /** Horloge du rendu : celle de la session en ligne (othersView, prédiction), sinon performance.now(). */
+  private now(): number {
+    return this.session instanceof RemoteSession ? this.session.now() : performance.now();
   }
 
   override update(_time: number, delta: number): void {
-    this.board.updateLabels();
-    if (this.dialogKind === 'pause') return;
-    this.session.update(delta);
+    // La manette est lue même en pause (Start, A et B y répondent).
+    this.controls?.update();
+    if (this.dialogKind !== 'pause') this.session.update(delta);
+    const now = this.now();
+    if (this.session instanceof RemoteSession) this.board.setExternalPositions(this.session.othersView(now));
+    this.board.update(now);
   }
 
   private handleChange(state: GameState, events: GameEvent[]): void {
     // tick 0 = état initial (restart) : on replace sans animation. En ligne, le premier état
     // reçu (ex. après une reconnexion en pleine partie) est aussi posé sans animation.
-    this.board.sync(state, state.tick > 0 && !this.firstSync);
+    this.board.sync(state, state.tick > 0 && !this.firstSync, events, this.now());
     this.firstSync = false;
-    this.hud.update(state);
+    this.hud.update(this.session.serverState);
     for (const e of events) {
       if (e.type === 'won') this.onWon();
       else if (e.type === 'lost') this.onLost();
@@ -363,6 +378,14 @@ export class GameScene extends Phaser.Scene {
     this.dialog?.destroy();
     this.dialog = null;
     this.dialogKind = null;
+  }
+
+  /** Manette : Start = pause (comme Échap), A = bouton principal de la fenêtre, B = retour. */
+  private onPadButton(button: PadButton): void {
+    if (button === 'start') this.onEscape();
+    else if (button === 'a') this.dialog?.activatePrimary();
+    else if (this.dialogKind === 'pause') this.resume();
+    else if (this.dialogKind === 'menu') this.closeDialog();
   }
 
   private onEscape(): void {

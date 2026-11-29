@@ -31,6 +31,10 @@ export class LocalSession implements Session {
     return this.current;
   }
 
+  get serverState(): GameState {
+    return this.current;
+  }
+
   setIntent(dir: Dir | null): void {
     this.held = dir;
     if (dir !== null) this.pending = dir;

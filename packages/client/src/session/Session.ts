@@ -9,6 +9,8 @@ export interface Session {
   /** Index du joueur contrôlé sur cet appareil. */
   readonly localPlayer: number;
   readonly state: GameState;
+  /** État qui fait foi (chrono, statut) : le même que `state` en solo, le dernier état serveur en ligne. */
+  readonly serverState: GameState;
   /** Direction voulue (touche maintenue), ou null quand aucune touche n'est enfoncée. */
   setIntent(dir: Dir | null): void;
   /** À appeler à chaque image avec le temps écoulé. */

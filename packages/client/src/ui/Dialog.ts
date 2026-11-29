@@ -124,6 +124,11 @@ export class Dialog {
     this.root = scene.add.container(0, 0, items).setDepth(200);
   }
 
+  /** Bouton principal (le premier) : validé à la manette avec A. */
+  activatePrimary(): void {
+    this.options.buttons[0]?.onClick();
+  }
+
   destroy(): void {
     this.scene.scale.off(Phaser.Scale.Events.RESIZE, this.build, this);
     this.root?.destroy();
