@@ -19,7 +19,7 @@ const DELTA: Record<Dir, { dx: number; dy: number }> = {
 
 const COOLDOWN: Record<MoveKind, number> = { walk: WALK_TICKS, diagonal: DIAGONAL_TICKS, push: PUSH_TICKS };
 
-export function createState(level: LevelDef, playerCount: 1 | 2 | 3 | 4, timeLimitSec: number): GameState {
+export function createState(level: LevelDef, playerCount: 1 | 2 | 3 | 4, timeLimitSec: number | null): GameState {
   if (playerCount > level.starts.length) {
     throw new Error(
       `Niveau ${level.id} : ${playerCount} joueur(s) demandé(s), ${level.starts.length} départ(s) disponible(s)`,
@@ -27,7 +27,7 @@ export function createState(level: LevelDef, playerCount: 1 | 2 | 3 | 4, timeLim
   }
   return {
     tick: 0,
-    ticksLeft: (timeLimitSec * 1000) / TICK_MS,
+    ticksLeft: timeLimitSec === null ? null : (timeLimitSec * 1000) / TICK_MS,
     status: 'playing',
     playerCount,
     boxes: level.boxes.map((b, id) => ({ id, x: b.x, y: b.y, weight: b.weight })),
@@ -309,8 +309,8 @@ export function step(
     status = 'won';
     events.push({ type: 'won' });
   } else {
-    ticksLeft -= 1;
-    if (ticksLeft <= 0) {
+    if (ticksLeft !== null) ticksLeft -= 1;
+    if (ticksLeft !== null && ticksLeft <= 0) {
       status = 'lost';
       events.push({ type: 'lost', reason: 'time' });
     }

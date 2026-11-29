@@ -230,6 +230,35 @@ describe('CoopRoom', () => {
     void b;
   });
 
+  it('temps de la partie : défaut 600 s, choix valide, valeur invalide → 600, null → sans limite', async () => {
+    const startWith = async (extra: Partial<CreateOptions>) => {
+      const { room: a, box: ia } = await createRoom({ ...hostOptions, ...extra });
+      const lobby = await ia.next<LobbyMessage>('lobby');
+      const { room: b } = await joinRoom(a.roomId, 'Bob');
+      await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+      a.send('chooseLevel', { levelId: 'coop/001' });
+      await ia.next<LobbyMessage>('lobby', (m) => m.levelId === 'coop/001');
+      a.send('start', {});
+      await ia.next<LevelMessage>('level');
+      const st = await ia.next<StateMessage>('state');
+      void b;
+      return { lobby, st };
+    };
+    const def = await startWith({});
+    expect(def.lobby.timeLimitSec).toBe(600);
+    expect(def.st.state.ticksLeft).toBeGreaterThan(11_900);
+    const three = await startWith({ timeLimitSec: 180 });
+    expect(three.lobby.timeLimitSec).toBe(180);
+    expect(three.st.state.ticksLeft).toBeLessThanOrEqual(3600);
+    expect(three.st.state.ticksLeft).toBeGreaterThan(3500);
+    const bad = await startWith({ timeLimitSec: 999 });
+    expect(bad.lobby.timeLimitSec).toBe(600);
+    const none = await startWith({ timeLimitSec: null });
+    expect(none.lobby.timeLimitSec).toBeNull();
+    expect(none.st.state.ticksLeft).toBeNull();
+    expect(none.st.state.status).toBe('playing');
+  });
+
   it('applique les intentions (collantes) du joueur', async () => {
     const { a, ia } = await startedCoop();
     const before = await ia.next<StateMessage>('state');

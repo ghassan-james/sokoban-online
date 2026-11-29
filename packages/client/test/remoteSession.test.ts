@@ -26,7 +26,7 @@ function fakeRoom() {
 }
 
 function laterState(base: GameState): GameState {
-  return { ...base, tick: 7, ticksLeft: base.ticksLeft - 7, players: base.players.map((p) => ({ ...p, x: p.x + 1 })) };
+  return { ...base, tick: 7, ticksLeft: base.ticksLeft! - 7, players: base.players.map((p) => ({ ...p, x: p.x + 1 })) };
 }
 
 describe('RemoteSession', () => {

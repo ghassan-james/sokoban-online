@@ -115,10 +115,12 @@ export class RemoteSession implements Session {
     readonly localPlayer: number,
     playerCount: number = Math.max(1, localPlayer + 1),
     private readonly clock: Clock = defaultClock,
+    /** Temps choisi par l'hôte (null = sans limite), pour l'état de départ avant le premier 'state'. */
+    timeLimitSec: number | null = COOP_DEFAULT_TIME_LIMIT_SEC,
   ) {
     const count = Math.min(4, Math.max(1, Math.floor(playerCount))) as 1 | 2 | 3 | 4;
     // Même état de départ que le serveur, en attendant son premier 'state'.
-    this.server = createState(level, count, level.timeLimitSec ?? COOP_DEFAULT_TIME_LIMIT_SEC);
+    this.server = createState(level, count, timeLimitSec);
     this.current = this.server;
     this.offState = room.onMessage('state', (msg: StateMessage) => this.receive(msg));
     this.offLevel = room.onMessage('level', () => {

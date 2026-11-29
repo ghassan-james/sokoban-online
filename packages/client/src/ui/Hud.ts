@@ -16,8 +16,9 @@ export function hudHeight(viewW: number): number {
   return viewW < 600 ? 52 : 64;
 }
 
-/** Secondes restantes, arrondies au-dessus (le chrono affiche 0:00 seulement à la fin). */
-export function secondsLeft(state: GameState): number {
+/** Secondes restantes, arrondies au-dessus (le chrono affiche 0:00 seulement à la fin). `null` : sans limite, pas de chrono. */
+export function secondsLeft(state: GameState): number | null {
+  if (state.ticksLeft === null) return null;
   return Math.max(0, Math.ceil((state.ticksLeft * TICK_MS) / 1000));
 }
 
@@ -33,7 +34,7 @@ export class Hud {
   private readonly levelName: Phaser.GameObjects.Text;
   private readonly clock: Phaser.GameObjects.Text;
   private readonly score: Phaser.GameObjects.Text;
-  private lastSec = -1;
+  private lastSec: number | null = -1;
   private scoreGap = 24;
 
   constructor(scene: Phaser.Scene, level: LevelDef) {
@@ -77,13 +78,18 @@ export class Hud {
     const sec = secondsLeft(state);
     if (sec === this.lastSec) return;
     this.lastSec = sec;
+    if (sec === null) {
+      this.clock.setText('');
+      this.placeScore();
+      return;
+    }
     this.clock.setText(formatClock(sec)).setColor(sec <= DANGER_SEC ? DANGER : TEXT);
     this.placeScore();
   }
 
   /** Le score se place à gauche du chrono, dont la largeur varie. */
   private placeScore(): void {
-    this.score.setX(this.clock.x - this.clock.width - this.scoreGap);
+    this.score.setX(this.clock.text === '' ? this.clock.x : this.clock.x - this.clock.width - this.scoreGap);
   }
 
   setScore(score: number): void {

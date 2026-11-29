@@ -84,7 +84,8 @@ export type GameStatus = 'playing' | 'won' | 'lost';
 
 export interface GameState {
   tick: number;
-  ticksLeft: number;
+  /** Ticks restants ; `null` = sans limite de temps (jamais de défaite au temps). */
+  ticksLeft: number | null;
   status: GameStatus;
   playerCount: 1 | 2 | 3 | 4;
   boxes: BoxState[];

@@ -89,7 +89,7 @@ export class GameScene extends Phaser.Scene {
       this.online = { link, level, names: gamePlayerNames(level, link.lobby) };
       // Niveau inconnu de ce client (versions différentes) : plateau de secours, create() repart au menu.
       const def = getLevel(hasLevel(level.levelId) ? level.levelId : 'coop/001');
-      this.session = new RemoteSession(link, def, level.yourIndex, level.playerCount);
+      this.session = new RemoteSession(link, def, level.yourIndex, level.playerCount, undefined, link.lobby?.timeLimitSec);
     } else {
       this.online = null;
       this.session = new LocalSession(getLevel(data.levelId), loadSave().timeLimitSec);

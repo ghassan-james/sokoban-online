@@ -3,8 +3,8 @@
 
 import * as Phaser from 'phaser';
 import type { Room } from '@colyseus/sdk';
-import { MAX_NAME_LENGTH, ROOM_CODE_LENGTH } from '@sokoban/core';
-import { codeFromUrl, createRoom, joinRoom, loadPseudo, savePseudo } from '../net';
+import { COOP_DEFAULT_TIME_LIMIT_SEC, COOP_TIME_CHOICES_SEC, MAX_NAME_LENGTH, ROOM_CODE_LENGTH } from '@sokoban/core';
+import { codeFromUrl, coopTimeLabel, createRoom, joinRoom, loadCoopTime, loadPseudo, saveCoopTime, savePseudo } from '../net';
 import { RoomLink } from '../session/RoomLink';
 import { DomForm } from '../ui/DomForm';
 import { loadSave, MAX_TIME_SEC, MIN_TIME_SEC, writeSave } from '../save';
@@ -23,6 +23,9 @@ export interface MenuSceneData {
   /** Message à afficher en arrivant (ex. salle fermée). */
   message?: string;
 }
+
+/** Valeur du sélecteur de temps : les secondes, ou « none » pour « Sans limite ». */
+const timeValue = (t: number | null): string => (t === null ? 'none' : String(t));
 
 export class MenuScene extends Phaser.Scene {
   private save!: SaveData;
@@ -130,6 +133,13 @@ export class MenuScene extends Phaser.Scene {
             options: ['2', '3', '4'].map((v) => ({ value: v, label: v })),
             value: '2',
           },
+          {
+            kind: 'select',
+            name: 'time',
+            label: 'Temps',
+            options: COOP_TIME_CHOICES_SEC.map((t) => ({ value: timeValue(t), label: coopTimeLabel(t) })),
+            value: timeValue(loadCoopTime()),
+          },
         ],
         submitLabel: 'Créer',
         cancelLabel: 'Annuler',
@@ -138,7 +148,9 @@ export class MenuScene extends Phaser.Scene {
           savePseudo(name);
           const n = Number(v.size);
           const size = n === 3 || n === 4 ? n : 2;
-          this.connect(() => createRoom({ size, name, unlockedMain: this.save.unlockedMain }));
+          const timeLimitSec = COOP_TIME_CHOICES_SEC.find((t) => timeValue(t) === v.time) ?? COOP_DEFAULT_TIME_LIMIT_SEC;
+          saveCoopTime(timeLimitSec);
+          this.connect(() => createRoom({ size, name, unlockedMain: this.save.unlockedMain, timeLimitSec }));
         },
         onCancel: () => this.closeForm(),
       }),

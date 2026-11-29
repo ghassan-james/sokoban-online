@@ -46,6 +46,7 @@ const LOBBY: LobbyMessage = {
     { index: 3, name: 'Dan', connected: true },
   ],
   levelId: 'coop/001',
+  timeLimitSec: 600,
   yourIndex: 3,
 };
 

@@ -13,8 +13,11 @@ export const ROOM_CODE_LENGTH = 5;
 /** Longueur maximale d'un pseudo (tronqué au-delà). */
 export const MAX_NAME_LENGTH = 16;
 
-/** Durée par défaut d'une partie coop quand le niveau n'impose pas la sienne. */
-export const COOP_DEFAULT_TIME_LIMIT_SEC = 1000;
+/** Temps proposés à l'hôte à la création d'une salle coop (secondes ; `null` = sans limite). */
+export const COOP_TIME_CHOICES_SEC: readonly (number | null)[] = [180, 300, 600, 1200, null];
+
+/** Temps par défaut d'une partie coop (10 min). */
+export const COOP_DEFAULT_TIME_LIMIT_SEC = 600;
 
 /** Délai entre « pas assez de joueurs » et le redémarrage automatique. */
 export const NOT_ENOUGH_PLAYERS_RESTART_MS = 3000;
@@ -28,6 +31,8 @@ export interface CreateOptions {
   name: string;
   /** Nombre de niveaux principaux débloqués par l'hôte (main/001 à main/NNN). */
   unlockedMain: number;
+  /** Temps de la partie choisi par l'hôte (valeur de COOP_TIME_CHOICES_SEC ; sinon 600). */
+  timeLimitSec?: number | null;
 }
 
 /** Options de `client.joinById(code, …)`. */
@@ -66,6 +71,8 @@ export interface LobbyMessage {
   hostIndex: number;
   players: LobbyPlayer[];
   levelId: string;
+  /** Temps choisi par l'hôte (secondes ; `null` = sans limite). */
+  timeLimitSec: number | null;
   /** Emplacement du destinataire (chaque joueur reçoit son propre message). */
   yourIndex: number;
 }

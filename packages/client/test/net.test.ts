@@ -5,6 +5,10 @@ import {
   createRoom,
   isValidCode,
   joinRoom,
+  coopTimeLabel,
+  COOP_TIME_KEY,
+  loadCoopTime,
+  saveCoopTime,
   loadPseudo,
   normalizeCode,
   PSEUDO_KEY,
@@ -52,6 +56,34 @@ describe('pseudo', () => {
     } as unknown as Storage;
     expect(loadPseudo(broken)).toBe('');
     expect(() => savePseudo('Bob', broken)).not.toThrow();
+  });
+});
+
+describe('temps coop', () => {
+  it('défaut 600 s, mémorisé, « Sans limite » = null, valeur inconnue ignorée', () => {
+    const st = memoryStorage();
+    expect(loadCoopTime(st)).toBe(600);
+    saveCoopTime(300, st);
+    expect(loadCoopTime(st)).toBe(300);
+    saveCoopTime(null, st);
+    expect(loadCoopTime(st)).toBeNull();
+    st.setItem(COOP_TIME_KEY, '123');
+    expect(loadCoopTime(st)).toBe(600);
+    expect(coopTimeLabel(180)).toBe('3 min');
+    expect(coopTimeLabel(null)).toBe('Sans limite');
+  });
+
+  it('sans planter si le stockage échoue', () => {
+    const broken = {
+      getItem: () => {
+        throw new Error('x');
+      },
+      setItem: () => {
+        throw new Error('x');
+      },
+    } as unknown as Storage;
+    expect(loadCoopTime(broken)).toBe(600);
+    expect(() => saveCoopTime(null, broken)).not.toThrow();
   });
 });
 

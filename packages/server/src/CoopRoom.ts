@@ -9,6 +9,7 @@ import { ErrorCode, Room, ServerError, type Client } from '@colyseus/core';
 import {
   canStillWin,
   COOP_DEFAULT_TIME_LIMIT_SEC,
+  COOP_TIME_CHOICES_SEC,
   createState,
   DIRS,
   ERRORS,
@@ -108,12 +109,19 @@ function cleanName(raw: unknown, fallback: string): string {
   return name.length > 0 ? name : fallback;
 }
 
+/** Temps choisi par l'hôte : une valeur de la liste (null = sans limite), sinon le défaut. */
+function parseTimeLimit(raw: unknown): number | null {
+  return raw === null || (typeof raw === 'number' && COOP_TIME_CHOICES_SEC.includes(raw)) ? raw : COOP_DEFAULT_TIME_LIMIT_SEC;
+}
+
 export class CoopRoom extends Room {
   /** Délai avant redémarrage après « pas assez de joueurs » (modifiable par les tests). */
   static restartDelayMs = NOT_ENOUGH_PLAYERS_RESTART_MS;
 
   private size: 2 | 3 | 4 = 2;
   private unlockedMain = 0;
+  /** Temps choisi par l'hôte à la création (null = sans limite). */
+  private timeLimitSec: number | null = COOP_DEFAULT_TIME_LIMIT_SEC;
   private slots: (Slot | null)[] = [];
   private hostIndex = 0;
   private levelId = DEFAULT_LEVEL;
@@ -132,6 +140,7 @@ export class CoopRoom extends Room {
     const unlocked = o.unlockedMain;
     this.unlockedMain =
       typeof unlocked === 'number' && Number.isFinite(unlocked) ? Math.min(MAX_MAIN_LEVELS, Math.max(0, Math.floor(unlocked))) : 0;
+    this.timeLimitSec = parseTimeLimit(o.timeLimitSec);
     this.slots = Array.from({ length: size }, () => null);
 
     let code: string;
@@ -286,7 +295,7 @@ export class CoopRoom extends Room {
     const playerCount = gameSlots.length as 1 | 2 | 3 | 4;
     this.game = {
       level,
-      state: createState(level, playerCount, level.timeLimitSec ?? COOP_DEFAULT_TIME_LIMIT_SEC),
+      state: createState(level, playerCount, this.timeLimitSec),
       gameSlots,
       held: gameSlots.map(() => null),
       pending: gameSlots.map(() => null),
@@ -456,6 +465,7 @@ export class CoopRoom extends Room {
       hostIndex: this.hostIndex,
       players: this.slots.flatMap((s, index) => (s ? [{ index, name: s.name, connected: s.connected }] : [])),
       levelId: this.levelId,
+      timeLimitSec: this.timeLimitSec,
     };
     this.slots.forEach((slot, yourIndex) => {
       if (!slot?.connected) return;

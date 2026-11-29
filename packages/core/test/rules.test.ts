@@ -146,6 +146,15 @@ describe('step - solo', () => {
     expect(win.events.map((e) => e.type)).not.toContain('lost');
   });
 
+  it('sans limite : ticksLeft reste null et la partie n’est jamais perdue au temps', () => {
+    const l = lvl('######\n#@$ .#\n######');
+    const s = createState(l, 1, null);
+    expect(s.ticksLeft).toBeNull();
+    const r = run(l, s, [null], 5000);
+    expect(r.state.status).toBe('playing');
+    expect(r.state.ticksLeft).toBeNull();
+  });
+
   it('does not mutate input', () => {
     const l = lvl('######\n#@$ .#\n######');
     const s = createState(l, 1, 60);

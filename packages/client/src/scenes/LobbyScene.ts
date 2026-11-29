@@ -2,9 +2,10 @@
 // La salle (RoomLink) reste ouverte entre cette scène et la partie.
 
 import * as Phaser from 'phaser';
+import { COOP_DEFAULT_TIME_LIMIT_SEC } from '@sokoban/core';
 import type { ErrorMessage, LevelMessage, LobbyMessage } from '@sokoban/core';
 import { hasLevel, getLevel, getLevelSet } from '../levels';
-import { CONNECTION_LOST, roomLink } from '../net';
+import { CONNECTION_LOST, coopTimeLabel, roomLink } from '../net';
 import { playerColorCss } from '../render/BoardView';
 import { loadSave } from '../save';
 import { lobbyOrder, type RoomLink } from '../session/RoomLink';
@@ -165,7 +166,14 @@ export class LobbyScene extends Phaser.Scene {
         wordWrap: { width: colW },
       })
       .setOrigin(0.5);
-    y += rowH + 4;
+    this.add
+      .text(cx, y + rowH * 0.9, `Temps : ${coopTimeLabel(lobby.timeLimitSec ?? COOP_DEFAULT_TIME_LIMIT_SEC)}`, {
+        fontFamily: FONT,
+        fontSize: `${small ? 15 : 17}px`,
+        color: MUTED,
+      })
+      .setOrigin(0.5);
+    y += rowH * 1.8;
 
     if (this.isHost) {
       createButton(this, cx, y, colW, btnH, 'Choisir le niveau', () => this.openLevelChoice(), { fontSize: small ? 17 : 19 });

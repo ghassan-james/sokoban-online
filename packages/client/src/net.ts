@@ -8,6 +8,8 @@ import {
   joinErrorMessage,
   MAX_NAME_LENGTH,
   ROOM_CODE_ALPHABET,
+  COOP_DEFAULT_TIME_LIMIT_SEC,
+  COOP_TIME_CHOICES_SEC,
   ROOM_CODE_LENGTH,
 } from '@sokoban/core';
 import type { CreateOptions, JoinOptions } from '@sokoban/core';
@@ -58,6 +60,33 @@ export function savePseudo(name: string, storage: Storage | null = defaultStorag
   } catch {
     // Stockage indisponible : le pseudo ne sera simplement pas mémorisé.
   }
+}
+
+export const COOP_TIME_KEY = 'sokoban-online/coop-time';
+
+/** Dernier temps choisi pour une salle coop sur cet appareil (600 s par défaut ; null = sans limite). */
+export function loadCoopTime(storage: Storage | null = defaultStorage()): number | null {
+  try {
+    const raw = storage?.getItem(COOP_TIME_KEY);
+    if (raw === 'none') return null;
+    const n = Number(raw);
+    return raw != null && COOP_TIME_CHOICES_SEC.includes(n) ? n : COOP_DEFAULT_TIME_LIMIT_SEC;
+  } catch {
+    return COOP_DEFAULT_TIME_LIMIT_SEC;
+  }
+}
+
+export function saveCoopTime(sec: number | null, storage: Storage | null = defaultStorage()): void {
+  try {
+    storage?.setItem(COOP_TIME_KEY, sec === null ? 'none' : String(sec));
+  } catch {
+    // Stockage indisponible : le choix ne sera simplement pas mémorisé.
+  }
+}
+
+/** Libellé français d'un temps de partie : « 10 min », « Sans limite ». */
+export function coopTimeLabel(sec: number | null): string {
+  return sec === null ? 'Sans limite' : `${sec / 60} min`;
 }
 
 // --- Codes et liens ------------------------------------------------------------
