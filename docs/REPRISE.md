@@ -60,9 +60,21 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
 - les sprites remplissent les cases, sans espace vide ;
 - l'ambiance est douce, dans l'esprit de Pokémon ou d'Animal Crossing, mais avec des graphismes **originaux**.
 
+Le principe suivant a été validé par Ghassan le 29/11/2026 :
+- le perso glisse en continu, avec un cycle de marche de 4 images par direction ;
+- marche en 8 directions, la diagonale seulement si les deux cases voisines sont libres ;
+- poussée orthogonale, avec une pose « pousse », sans espace entre le perso et la caisse ;
+- environ 6 cases par seconde en marche, plus lent en poussant ;
+- effets : poussière, rebond sur l'objectif, tremblement contre un mur ;
+- en coop : prédiction locale avec recalage en douceur, lissage des autres joueurs, serveur à 20 calculs par seconde.
+
+Question ouverte : chaque joueur crée-t-il son propre personnage, ou y a-t-il 4 personnages fixes ? Ensuite viendra la direction artistique, à choisir sur maquettes.
+
 En coop, le but est de réduire la latence (prédiction côté client). La conception n'est pas finie : il manque la suite des questions, puis le document de conception à faire approuver par Ghassan. **Aucune IA ne doit coder ce chantier tant que le document n'est pas approuvé.**
 
 ## File de tâches autonomes
+
+Une tâche planifiée Claude, « Sokoban – avancée autonome », s'exécute dans le cloud toutes les 6 heures. Elle prend une tâche de cette file et ouvre une pull request. On la gère sur https://claude.ai/code/routines/trig_0195Mtzo2pd8wid9jpUrXfrT.
 
 Ce sont des petites tâches sûres, qu'une IA peut faire seule, dans l'ordre. Pour chacune : une branche `auto/<nom>`, des tests, une pull request. Ne jamais fusionner soi-même.
 
