@@ -120,3 +120,33 @@ Chaque partie est livrée et mise en ligne séparément.
 - Les valeurs exactes de lissage, l'estimation des ticks d'avance et la taille du tampon d'interpolation.
 - La forme exacte des effets.
 - La structure interne des fichiers SVG et la palette précise de chaque monde.
+
+## 8. Ajouts demandés par Ghassan le 29/11 (soir)
+
+Ghassan a demandé de faire directement, sans maquettes. Les choix marqués *(Choix de Claude)* sont à corriger en jouant.
+
+### 8.1 Tourner avant de pousser (`packages/core`)
+- Si l'intention orthogonale d'un joueur le ferait **pousser** (caisse ou coéquipier devant lui) alors qu'il **ne regarde pas** déjà dans cette direction, il se contente de **se tourner** : `facing = dir`, `cooldown = TURN_TICKS`, événement `{ type: 'turned'; player }`, aucune case ne bouge.
+- `TURN_TICKS = 3` (150 ms) *(Choix de Claude)*. Une touche maintenue pousse donc au pas suivant ; un simple appui bref ne fait que tourner.
+- La marche vers une case libre et le blocage contre un mur ne changent pas. Un joueur qui se tourne ne participe pas à une chaîne à ce tick.
+- Les énigmes ne changent pas : on perd seulement un court délai.
+
+### 8.2 Contact réel entre joueurs et animations
+- Les sprites remplissent leur case (section 3.4) : deux joueurs voisins se touchent visuellement.
+- Au repos : respiration légère (étirement de 2 à 3 %), clignement des yeux de temps en temps, et après 4 s sans bouger une petite animation d'attente *(Choix de Claude)*.
+- Pose « tourne » : petit pivot de 80 ms quand l'événement `turned` arrive.
+
+### 8.3 Manette
+- API Gamepad du navigateur, sans dépendance. Croix et stick gauche (zone morte 0,35, 8 secteurs) déplacent le joueur. Start/Options : pause. A : valider dans les fenêtres de fin et de pause. B : retour.
+- Un petit message « Manette connectée » s'affiche au branchement.
+
+### 8.4 Choix du temps en coop
+- À la création d'une salle, l'hôte choisit le temps : 3 min, 5 min, **10 min (par défaut)**, 20 min ou « Sans limite ».
+- `CreateOptions.timeLimitSec: number | null` ; le serveur n'accepte que ces valeurs (sinon 600). Le choix de l'hôte remplace le temps du niveau. « Sans limite » : pas de chrono, jamais de défaite au temps.
+- Le temps choisi s'affiche dans le salon.
+
+### 8.5 Personnages au choix
+- La partie 2 (section 4) est réalisée, avec en plus **8 personnages tout faits** à choisir d'un clic dans l'écran « Mon personnage », que l'on peut ensuite modifier *(Choix de Claude)*.
+
+### 8.6 Pouvoirs
+- Les pouvoirs, objets, pièges et fantômes forment l'étape 3 du premier document de conception. Ils ne sont **pas encore faits** : aucun niveau n'en contient pour l'instant. Ils viendront après ces ajouts.
