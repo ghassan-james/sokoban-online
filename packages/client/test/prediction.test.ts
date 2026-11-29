@@ -20,7 +20,8 @@ function idle(state: GameState, n: number): GameState {
   return s;
 }
 
-const intent = (seq: number, dir: PendingIntent['dir'], sentAt = 0): PendingIntent => ({ seq, dir, sentAt });
+/** Intention en attente ; `atTick` 0 : active dès le premier tick rejoué. */
+const intent = (seq: number, dir: PendingIntent['dir'], atTick = 0): PendingIntent => ({ seq, dir, sentAt: 0, atTick });
 
 describe('predict', () => {
   it('moves immediately under latency', () => {
@@ -83,6 +84,26 @@ describe('predict', () => {
     expect(out.players[0]).toMatchObject({ x: 2, y: 2 });
   });
 
+  it('each intent becomes active at its own atTick, not at the first replayed tick', () => {
+    // Le joueur marche à droite (accusé), relâche prévu au tick 5 : un pas de plus au tick 4.
+    const server = step(LEVEL, start(), ['right', null]).state; // tick 1, (2,1), recharge 3
+    const out = predict(LEVEL, server, 0, [intent(2, null, 5)], [null, null], 8, 'right');
+    expect(out.players[0]).toMatchObject({ x: 3, y: 1 });
+    // Relâche prévu dès le tick 2 : aucun pas de plus.
+    const early = predict(LEVEL, server, 0, [intent(2, null, 2)], [null, null], 8, 'right');
+    expect(early.players[0]).toMatchObject({ x: 2, y: 1 });
+    // Une intention dont le tick est déjà passé côté serveur s'applique au premier tick rejoué.
+    const late = predict(LEVEL, server, 0, [intent(2, 'down', 0), intent(3, null, 0)], [null, null], 3, 'right');
+    expect(late.players[0]).toMatchObject({ x: 2, y: 2 });
+  });
+
+  it('an intent placed beyond the horizon is not replayed yet', () => {
+    const server = start();
+    const out = predict(LEVEL, server, 0, [intent(1, 'right', 4)], [null, null], 3);
+    expect(out.players[0]).toMatchObject({ x: 1, y: 1 });
+    expect(predict(LEVEL, server, 0, [intent(1, 'right', 4)], [null, null], 4).players[0]).toMatchObject({ x: 2, y: 1 });
+  });
+
   it('spectator (-1): plain idle advance', () => {
     const server = start();
     expect(predict(LEVEL, server, -1, [intent(1, 'right')], [null, null], 2)).toEqual(idle(server, 2));
@@ -90,11 +111,12 @@ describe('predict', () => {
 });
 
 describe('estimateAheadTicks', () => {
-  it('ceil(rtt / 2 / TICK_MS), bounded to [0, 8]', () => {
+  it('ceil(rtt / TICK_MS), bounded to [0, 16]', () => {
     expect(estimateAheadTicks(0)).toBe(0);
-    expect(estimateAheadTicks(100)).toBe(1);
-    expect(estimateAheadTicks(150)).toBe(2);
-    expect(estimateAheadTicks(2000)).toBe(8);
+    expect(estimateAheadTicks(100)).toBe(2);
+    expect(estimateAheadTicks(150)).toBe(3);
+    expect(estimateAheadTicks(151)).toBe(4);
+    expect(estimateAheadTicks(2000)).toBe(16);
     expect(estimateAheadTicks(-5)).toBe(0);
     expect(estimateAheadTicks(Number.NaN)).toBe(0);
   });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createState, parseLevel } from '@sokoban/core';
-import { step, TICK_MS } from '@sokoban/core';
-import type { GameState, StateMessage } from '@sokoban/core';
+import { step, TICK_MS, WALK_TICKS } from '@sokoban/core';
+import type { Dir, GameState, StateMessage } from '@sokoban/core';
 import { RemoteSession, type MessageChannel } from '../src/session/RemoteSession';
 
 const LEVEL = parseLevel('test/coop', ['name: Test', 'world: classique', '---', '#######', '#@ $.2#', '#######'].join('\n'));
@@ -45,8 +45,8 @@ describe('RemoteSession', () => {
     const next = laterState(s.state);
     const msg: StateMessage = { state: next, events: [{ type: 'moved', player: 0 }], acks: [0, 0] };
     emit('state', msg);
-    // RTT initial 100 ms → 1 tick d'avance, sans intention locale : simple avance sans entrée.
-    const expected = step(LEVEL, next, [null, null]).state;
+    // RTT initial 100 ms → 2 ticks d'avance, sans intention locale : simple avance sans entrée.
+    const expected = step(LEVEL, step(LEVEL, next, [null, null]).state, [null, null]).state;
     expect(s.state).toEqual(expected);
     expect(cb).toHaveBeenCalledWith(expected, msg.events);
   });
@@ -90,42 +90,72 @@ describe('RemoteSession', () => {
   });
 
   it("une intention envoyée modifie session.state avant toute réponse du serveur", () => {
+    let now = 0;
     const { room, emit } = fakeRoom();
-    const s = new RemoteSession(room, LEVEL, 0, 2, () => 0);
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
     emit('state', { state: createState(LEVEL, 2, 180), events: [], acks: [0, 0] });
     const cb = vi.fn();
     s.onChange(cb);
     expect(s.state.players[0]).toMatchObject({ x: 1, y: 1 });
     s.setIntent('right');
+    // Placée au tick qui suit l'horizon : visible dès le prochain tick local.
+    now += TICK_MS;
+    s.update(TICK_MS);
     expect(s.state.players[0]).toMatchObject({ x: 2, y: 1 });
     expect(cb).toHaveBeenCalledTimes(1);
   });
 
-  it('update() avance la prédiction d’un tick toutes les TICK_MS (5 au plus par appel)', () => {
+  it("une intention envoyée avant le premier état serveur est rejouée dès qu'il arrive", () => {
+    const now = 5000; // horloge déjà avancée (performance.now())
     const { room, emit } = fakeRoom();
-    const s = new RemoteSession(room, LEVEL, 0, 2, () => 0);
-    const t0 = s.state.tick;
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    s.setIntent('right');
+    emit('state', { state: createState(LEVEL, 2, 180), events: [], acks: [0, 0] });
+    expect(s.state.players[0]).toMatchObject({ x: 2, y: 1 });
+  });
+
+  it('update() avance la prédiction d’un tick toutes les TICK_MS (5 au plus par appel)', () => {
+    let now = 0;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    const base = createState(LEVEL, 2, 180);
+    const at = (tick: number): GameState => ({ ...base, tick });
     // Avant le premier état serveur : aucune prédiction.
+    now += TICK_MS * 3;
     s.update(TICK_MS * 3);
-    expect(s.state.tick).toBe(t0);
-    emit('state', { state: createState(LEVEL, 2, 180), events: [], acks: [0, 0] });
-    expect(s.state.tick).toBe(t0 + 1); // RTT initial 100 ms : 1 tick d'avance
+    expect(s.state.tick).toBe(0);
+    emit('state', { state: at(0), events: [], acks: [0, 0] });
+    expect(s.state.tick).toBe(2); // RTT initial 100 ms : 2 ticks d'avance
+    now += TICK_MS * 2.5;
     s.update(TICK_MS * 2.5);
-    expect(s.state.tick).toBe(t0 + 3);
+    expect(s.state.tick).toBe(4);
+    now += TICK_MS / 2;
     s.update(TICK_MS / 2);
-    expect(s.state.tick).toBe(t0 + 4);
+    expect(s.state.tick).toBe(5);
+    now += 10_000; // onglet en arrière-plan : 5 ticks au plus, le reste est jeté
     s.update(10_000);
-    expect(s.state.tick).toBe(t0 + 9);
-    // Le prochain état serveur ramène l'avance à l'estimation.
-    emit('state', { state: createState(LEVEL, 2, 180), events: [], acks: [0, 0] });
-    expect(s.state.tick).toBe(t0 + 1);
+    expect(s.state.tick).toBe(10);
+    // Un nouvel état serveur ne fait reculer l'horizon que d'un tick à la fois.
+    emit('state', { state: at(1), events: [], acks: [0, 0] });
+    expect(s.state.tick).toBe(9);
+    emit('state', { state: at(2), events: [], acks: [0, 0] });
+    expect(s.state.tick).toBe(8);
+    // Jamais au-delà de 18 ticks d'avance.
+    for (let i = 0; i < 10; i++) {
+      now += TICK_MS * 5;
+      s.update(TICK_MS * 5);
+    }
+    expect(s.state.tick).toBe(2 + 18);
   });
 
   it("un nouvel état serveur recale la prédiction (le serveur l'emporte)", () => {
+    let now = 0;
     const { room, emit } = fakeRoom();
-    const s = new RemoteSession(room, LEVEL, 0, 2, () => 0);
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
     emit('state', { state: createState(LEVEL, 2, 180), events: [], acks: [0, 0] });
     s.setIntent('right');
+    now += TICK_MS;
+    s.update(TICK_MS);
     expect(s.state.players[0]).toMatchObject({ x: 2, y: 1 });
     // Le serveur refuse le pas (joueur bloqué) et l'accuse : la prédiction repart de sa position.
     const base = createState(LEVEL, 2, 180);
@@ -147,10 +177,43 @@ describe('RemoteSession', () => {
     const moved = step(LEVEL, createState(LEVEL, 2, 180), ['right', null]).state;
     emit('state', { state: moved, events: [], acks: [2, 0] });
     expect(s.pendingCount).toBe(0);
-    // RTT : 0.8 * 100 + 0.2 * 300 = 140 ms.
-    expect(s.rttMs).toBeCloseTo(140);
+    expect(s.rttMs).toBe(300);
     // Pas rejoué une seconde fois : le joueur reste à (2,1).
     expect(s.state.players[0]).toMatchObject({ x: 2, y: 1 });
+  });
+
+  it('RTT : minimum des 8 dernières mesures, sans celles retardées par une recharge', () => {
+    let now = 0;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    expect(s.rttMs).toBe(100); // avant toute mesure
+    let state = createState(LEVEL, 2, 180);
+    emit('state', { state, events: [], acks: [0, 0] });
+    let seq = 0;
+    const roundTrip = (dir: 'up' | null, rtt: number): void => {
+      s.setIntent(dir);
+      seq++;
+      now += rtt;
+      state = { ...state, tick: state.tick + 1 };
+      emit('state', { state, events: [], acks: [seq, 0] });
+    };
+    roundTrip('up', 120); // contre le mur : pas de déplacement, pas de recharge
+    roundTrip(null, 90);
+    roundTrip('up', 200);
+    expect(s.rttMs).toBe(90);
+    for (let i = 0; i < 8; i++) roundTrip(i % 2 === 0 ? null : 'up', 150 + i);
+    expect(s.rttMs).toBe(150); // les mesures de 90 et 120 sont sorties de la fenêtre
+
+    // Direction envoyée pendant une recharge prédite : son accusé (et celui des suivantes) est ignoré.
+    const busy = { ...state, players: state.players.map((p) => (p.id === 0 ? { ...p, cooldown: 30 } : p)) };
+    emit('state', { state: busy, events: [], acks: [seq, 0] });
+    s.setIntent('left'); // contre le mur aussi
+    s.setIntent(null);
+    seq += 2;
+    now += 20;
+    emit('state', { state: { ...state, tick: state.tick + 5 }, events: [], acks: [seq, 0] });
+    expect(s.pendingCount).toBe(0);
+    expect(s.rttMs).toBe(150);
   });
 
   it("othersView interpole les autres joueurs avec 100 ms de retard", () => {
@@ -205,5 +268,231 @@ describe('RemoteSession', () => {
     const before = s.state;
     emit('state', { state: createState(LEVEL, 1, 180), events: [] });
     expect(s.state).toBe(before);
+  });
+});
+
+// --- Réseau simulé ------------------------------------------------------------------------
+// Serveur fidèle à CoopRoom (intention collante, accusés, un tick toutes les TICK_MS), latence
+// fixe dans chaque sens, horloge injectée, images client à cadence fixe. Sert à vérifier que le
+// joueur local ne revient jamais en arrière et que sa marche reste régulière.
+
+const OPEN = parseLevel(
+  'test/open',
+  [
+    'name: Open',
+    'world: classique',
+    '---',
+    '##############',
+    '#@          .#',
+    '#            #',
+    '#            #',
+    '#         $  #',
+    '#2           #',
+    '##############',
+  ].join('\n'),
+);
+
+interface Sample {
+  t: number;
+  x: number;
+  y: number;
+}
+
+class NetSim {
+  now = 0;
+  readonly session: RemoteSession;
+  /** Cases successives du joueur local dans l'état prédit, avec l'instant du changement. */
+  readonly trace: Sample[] = [];
+  private readonly c2s: { at: number; msg: { dir: Dir | null; seq: number } }[] = [];
+  private readonly s2c: { at: number; msg: StateMessage }[] = [];
+  private readonly emit: (type: string, payload: unknown) => void;
+  private readonly oneWay: number;
+  private state: GameState;
+  private held: Dir | null = null;
+  private pending: Dir | null = null;
+  private pendingSeq = 0;
+  private lastSeq = 0;
+  private ack = 0;
+
+  constructor(
+    rttMs: number,
+    private readonly frameMs: number,
+  ) {
+    this.oneWay = rttMs / 2;
+    this.state = createState(OPEN, 2, 180);
+    const { room, emit } = fakeRoom();
+    room.send.mockImplementation((type, payload) => {
+      if (type === 'intent') this.c2s.push({ at: this.now + this.oneWay, msg: payload as { dir: Dir | null; seq: number } });
+    });
+    this.emit = emit;
+    this.session = new RemoteSession(room, OPEN, 0, 2, () => this.now);
+    this.session.onChange((st) => this.record(st));
+  }
+
+  /** Position du joueur local dans l'état du serveur. */
+  get serverPos(): { x: number; y: number } {
+    const p = this.state.players[0]!;
+    return { x: p.x, y: p.y };
+  }
+
+  /** Avance le temps de `ms` millisecondes, à la milliseconde près. */
+  run(ms: number): void {
+    const end = this.now + ms;
+    while (this.now < end) {
+      this.now += 1;
+      while (this.c2s.length > 0 && this.c2s[0]!.at <= this.now) this.receiveIntent(this.c2s.shift()!.msg);
+      if (this.now % TICK_MS === 0) this.tick();
+      while (this.s2c.length > 0 && this.s2c[0]!.at <= this.now) this.emit('state', this.s2c.shift()!.msg);
+      if (this.now % this.frameMs === 0) this.session.update(this.frameMs);
+    }
+  }
+
+  /** Début de partie : quelques appuis contre le mur (sans bouger) mesurent le RTT. */
+  warmUp(): void {
+    this.run(300);
+    for (let i = 0; i < 10; i++) {
+      this.session.setIntent(i % 2 === 0 ? 'up' : null);
+      this.run(56);
+    }
+    this.session.setIntent(null);
+    this.run(400);
+  }
+
+  /** Trace à partir de l'instant `t`. */
+  since(t: number): Sample[] {
+    return this.trace.filter((s) => s.t >= t);
+  }
+
+  private record(st: GameState): void {
+    const p = st.players[0]!;
+    const last = this.trace[this.trace.length - 1];
+    if (!last || last.x !== p.x || last.y !== p.y) this.trace.push({ t: this.now, x: p.x, y: p.y });
+  }
+
+  private receiveIntent(msg: { dir: Dir | null; seq: number }): void {
+    if (msg.seq <= this.lastSeq) return;
+    this.lastSeq = msg.seq;
+    this.held = msg.dir;
+    if (msg.dir !== null) {
+      this.pending = msg.dir;
+      this.pendingSeq = msg.seq;
+    }
+  }
+
+  private tick(): void {
+    const me = this.state.players[0]!;
+    const canMove = me.alive && me.cooldown <= 1;
+    const intent = this.pending ?? this.held;
+    if (canMove) this.pending = null;
+    this.state = step(OPEN, this.state, [intent, null]).state;
+    this.ack = Math.max(this.ack, this.pending !== null ? this.pendingSeq - 1 : this.lastSeq);
+    this.s2c.push({ at: this.now + this.oneWay, msg: { state: this.state, events: [], acks: [this.ack, 0] } });
+  }
+}
+
+/** Vrai si la suite de valeurs ne décroît jamais. */
+function nonDecreasing(values: number[]): boolean {
+  return values.every((v, i) => i === 0 || v >= values[i - 1]!);
+}
+
+describe('RemoteSession sur réseau simulé', () => {
+  const frames = [10, 16];
+
+  it('marcher puis relâcher : le x prédit ne recule jamais (RTT 150 ms)', () => {
+    for (const frameMs of frames) {
+      for (let hold = 20; hold <= 700; hold += 13) {
+        const sim = new NetSim(150, frameMs);
+        sim.warmUp();
+        const t0 = sim.now;
+        sim.session.setIntent('right');
+        sim.run(hold);
+        sim.session.setIntent(null);
+        sim.run(1500);
+        const xs = sim.since(t0).map((s) => s.x);
+        expect(nonDecreasing(xs), `image ${frameMs} ms, appui ${hold} ms : ${xs.join(',')}`).toBe(true);
+        expect(sim.session.state.players[0]).toMatchObject(sim.serverPos);
+      }
+    }
+  });
+
+  it('marcher puis tourner (droite puis bas) : ni x ni y ne reculent (RTT 150 ms)', () => {
+    for (const frameMs of frames) {
+      for (let hold = 20; hold <= 700; hold += 13) {
+        const sim = new NetSim(150, frameMs);
+        sim.warmUp();
+        const t0 = sim.now;
+        sim.session.setIntent('right');
+        sim.run(hold);
+        sim.session.setIntent('down');
+        sim.run(250);
+        sim.session.setIntent(null);
+        sim.run(1500);
+        const trace = sim.since(t0);
+        const label = `image ${frameMs} ms, appui ${hold} ms : ${trace.map((s) => `${s.x},${s.y}`).join(' ')}`;
+        expect(nonDecreasing(trace.map((s) => s.x)), label).toBe(true);
+        expect(nonDecreasing(trace.map((s) => s.y)), label).toBe(true);
+        expect(sim.session.state.players[0], label).toMatchObject(sim.serverPos);
+      }
+    }
+  });
+
+  it('RTT 300 ms : un appui bref montre un seul pas, tout de suite', () => {
+    for (const frameMs of frames) {
+      for (let hold = 10; hold <= 120; hold += 11) {
+        const sim = new NetSim(300, frameMs);
+        sim.warmUp();
+        const x0 = sim.session.state.players[0]!.x;
+        const pressedAt = sim.now;
+        sim.session.setIntent('right');
+        sim.run(hold);
+        sim.session.setIntent(null);
+        sim.run(2000);
+        const moves = sim.trace.filter((s) => s.t > pressedAt);
+        const label = `image ${frameMs} ms, appui ${hold} ms : ${moves.map((s) => `${s.t}:${s.x}`).join(' ')}`;
+        expect(moves.map((s) => s.x), label).toEqual([x0 + 1]);
+        expect(moves[0]!.t - pressedAt, label).toBeLessThanOrEqual(TICK_MS + frameMs);
+        expect(sim.serverPos.x, label).toBe(x0 + 1);
+      }
+    }
+  });
+
+  it('marche continue (RTT 150 ms, sans mesure préalable) : WALK_TICKS ticks entre deux pas', () => {
+    // Le cas du rapport de revue : avant, le deuxième pas arrivait ~RTT/2 trop tard.
+    for (const frameMs of frames) {
+      const sim = new NetSim(150, frameMs);
+      sim.run(600);
+      const pressedAt = sim.now;
+      sim.session.setIntent('right');
+      sim.run(1300);
+      const times = sim.trace.filter((s) => s.t > pressedAt).map((s) => s.t);
+      const gaps = times.slice(1).map((t, i) => t - times[i]!);
+      const label = `image ${frameMs} ms : ${times.join(',')}`;
+      expect(times.length, label).toBeGreaterThanOrEqual(7);
+      expect(times[0]! - pressedAt, label).toBeLessThanOrEqual(TICK_MS + frameMs);
+      for (const g of gaps) expect(Math.abs(g - WALK_TICKS * TICK_MS), label).toBeLessThanOrEqual(frameMs);
+    }
+  });
+
+  it('marche continue, toutes phases (RTT 60, 150, 300 ms) : cadence régulière après le premier pas', () => {
+    for (const rtt of [60, 150, 300]) {
+      for (let phase = 0; phase < TICK_MS; phase += 7) {
+        const sim = new NetSim(rtt, 10);
+        sim.run(phase);
+        sim.warmUp();
+        const pressedAt = sim.now;
+        sim.session.setIntent('right');
+        sim.run(1300);
+        const trace = sim.trace.filter((s) => s.t > pressedAt);
+        const times = trace.map((s) => s.t);
+        const gaps = times.slice(1).map((t, i) => t - times[i]!);
+        const label = `RTT ${rtt}, phase ${phase} : ${trace.map((s) => `${s.t}:${s.x}`).join(' ')}`;
+        expect(nonDecreasing(trace.map((s) => s.x)), label).toBe(true);
+        expect(times[0]! - pressedAt, label).toBeLessThanOrEqual(TICK_MS + 10);
+        // Le premier écart peut différer d'un tick quand l'appui tombe dans l'incertitude de
+        // phase (quelques ms par tick) ; ensuite la marche suit exactement le serveur.
+        expect(Math.abs(gaps[0]! - WALK_TICKS * TICK_MS), label).toBeLessThanOrEqual(TICK_MS);
+        expect(gaps.slice(1).every((g) => g === WALK_TICKS * TICK_MS), label).toBe(true);
+      }
+    }
   });
 });

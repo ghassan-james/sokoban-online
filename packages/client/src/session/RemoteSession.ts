@@ -8,7 +8,7 @@
 import { COOP_DEFAULT_TIME_LIMIT_SEC, createState, TICK_MS } from '@sokoban/core';
 import type { Dir, GameEvent, GameState, IntentMessage, LevelDef, StateMessage } from '@sokoban/core';
 import type { ChangeListener, Session } from './Session';
-import { estimateAheadTicks, predict, type PendingIntent } from './prediction';
+import { MAX_ESTIMATED_AHEAD_TICKS, predict, type PendingIntent } from './prediction';
 
 /** Ce que RemoteSession utilise d'une salle (Room du SDK, RoomLink ou faux pour les tests). */
 export interface MessageChannel {
@@ -29,15 +29,27 @@ export interface OtherView {
 /** Rattrapage maximal de ticks locaux par update (comme LocalSession). */
 const MAX_TICKS_PER_UPDATE = 5;
 /** Avance maximale de la prédiction (serveur muet : elle finit par s'arrêter). */
-const MAX_AHEAD_TICKS = 12;
+const MAX_AHEAD_TICKS = 18;
 /** RTT supposé avant la première mesure. */
 const INITIAL_RTT_MS = 100;
-/** Poids d'une nouvelle mesure dans la moyenne glissante du RTT. */
-const RTT_ALPHA = 0.2;
+/** Le RTT estimé est le minimum des dernières mesures valides. */
+const RTT_WINDOW = 8;
+/** Nombre d'états récents servant à estimer la ligne d'arrivée sans gigue (1 s). */
+const ARRIVAL_WINDOW = 20;
+/**
+ * Retard maximal d'un état sur la ligne d'arrivée compensé dans l'avance : au-delà, on suppose
+ * un serveur qui a pris du retard (pause) plutôt qu'un paquet retardé.
+ */
+const MAX_LATE_COMPENSATION_MS = 2 * TICK_MS;
 /** Retard d'affichage des autres joueurs sur les états serveur reçus. */
 export const INTERPOLATION_DELAY_MS = 100;
 /** Durée d'historique gardée pour l'interpolation. */
 const SNAPSHOT_HISTORY_MS = 1000;
+
+/** Intention envoyée : `expectWait` si la recharge prédite devait la retarder côté serveur. */
+interface SentIntent extends PendingIntent {
+  expectWait: boolean;
+}
 
 interface Snapshot {
   at: number;
@@ -57,13 +69,27 @@ export class RemoteSession implements Session {
   private sentDir: Dir | null | undefined = undefined;
   /** Dernier numéro d'intention envoyé (une session = un niveau : repart de 0 à chaque 'level'). */
   private seq = 0;
-  /** Intentions envoyées et pas encore accusées (seq croissants). */
-  private pending: PendingIntent[] = [];
+  /** Intentions envoyées et pas encore accusées (seq croissants, atTick non décroissants). */
+  private pending: SentIntent[] = [];
   /** Direction de la dernière intention accusée : toujours maintenue côté serveur. */
   private ackedHeld: Dir | null = null;
-  private rtt = INITIAL_RTT_MS;
-  private aheadTicks = 0;
-  private accMs = 0;
+  /**
+   * Dernières mesures de RTT valides (ms), au plus RTT_WINDOW : délai entre l'envoi d'une
+   * intention et la réception de son accusé. Chacune inclut l'attente du tick serveur suivant.
+   */
+  private rttSamples: number[] = [];
+  /** Mêmes mesures, l'accusé étant daté par la ligne d'arrivée des états (sans gigue au retour). */
+  private leadSamples: number[] = [];
+  /** Écarts récents (réception - tick * TICK_MS) : leur minimum donne la ligne d'arrivée des états. */
+  private arrivals: number[] = [];
+  /**
+   * Avance de `current` sur `server`, en ms : l'horizon prédit est server.tick + aheadTicks,
+   * avec aheadTicks = floor(leadMs / TICK_MS). La partie fractionnaire est la phase du tick
+   * local suivant (elle avance avec le temps entre deux états serveur).
+   */
+  private leadMs = 0;
+  /** Instant (horloge de la session) auquel `leadMs` a été calculé ; l'avance croît ensuite avec le temps. */
+  private leadAt = 0;
   private snapshots: Snapshot[] = [];
   private readonly listeners = new Set<ChangeListener>();
   private readonly offState: () => void;
@@ -91,9 +117,19 @@ export class RemoteSession implements Session {
     return this.localPlayer < 0;
   }
 
-  /** RTT estimé (moyenne glissante), en ms. */
+  /** RTT estimé (minimum des dernières mesures valides), en ms. */
   get rttMs(): number {
-    return this.rtt;
+    return this.rttSamples.length > 0 ? Math.min(...this.rttSamples) : INITIAL_RTT_MS;
+  }
+
+  /** Ticks d'avance de l'état prédit sur le dernier état serveur. */
+  get aheadTicks(): number {
+    return Math.floor(this.leadMs / TICK_MS);
+  }
+
+  /** Tick de l'état prédit (horizon). */
+  get horizonTick(): number {
+    return this.server.tick + this.aheadTicks;
   }
 
   /** Nombre d'intentions envoyées pas encore accusées. */
@@ -105,25 +141,38 @@ export class RemoteSession implements Session {
     if (this.spectator || dir === this.sentDir) return;
     this.sentDir = dir;
     const msg: IntentMessage = { dir, seq: ++this.seq };
-    this.pending.push({ seq: msg.seq, dir, sentAt: this.clock() });
+    // Le serveur l'appliquera au tick qui suit l'horizon prédit à cet instant (il y sera quand elle arrivera).
+    const now = this.clock();
+    const horizonNow = this.server.tick + Math.floor(this.leadNow(now) / TICK_MS);
+    const prevAt = this.pending.length > 0 ? this.pending[this.pending.length - 1]!.atTick : 0;
+    const atTick = Math.max(horizonNow + 1, this.horizonTick + 1, prevAt);
+    // Direction gardée par le serveur jusqu'à la fin de la recharge : accusé retardé, mesure faussée.
+    const me = this.current.players[this.localPlayer];
+    const expectWait = dir !== null && !!me && me.cooldown > 1;
+    this.pending.push({ seq: msg.seq, dir, sentAt: now, atTick, expectWait });
     this.room.send('intent', msg);
-    if (this.synced) this.repredict([]);
+    // Rien à recalculer : l'intention prend effet au-delà de l'horizon actuel, donc au prochain tick local.
   }
 
-  /** Avance la prédiction locale d'un tick toutes les TICK_MS (5 au plus par appel). */
-  update(deltaMs: number): void {
-    if (this.spectator || !this.synced || this.server.status !== 'playing') {
-      this.accMs = 0;
-      return;
+  /**
+   * Avance la prédiction locale d'un tick toutes les TICK_MS écoulées (5 au plus par appel, surplus
+   * jeté). Le temps écoulé est lu sur l'horloge de la session, la même que celle qui date les
+   * envois et les réceptions : `deltaMs` n'est pas utilisé (le delta lissé de Phaser dériverait).
+   */
+  update(_deltaMs: number): void {
+    if (this.spectator || !this.synced || this.server.status !== 'playing') return;
+    const before = this.aheadTicks;
+    const now = this.clock();
+    let lead = this.leadNow(now);
+    this.leadAt = now;
+    let ahead = Math.floor(lead / TICK_MS);
+    if (ahead - before > MAX_TICKS_PER_UPDATE) {
+      lead -= (ahead - before - MAX_TICKS_PER_UPDATE) * TICK_MS; // surplus jeté
+      ahead = before + MAX_TICKS_PER_UPDATE;
     }
-    this.accMs += Math.max(0, deltaMs);
-    let ticks = Math.floor(this.accMs / TICK_MS);
-    this.accMs -= ticks * TICK_MS;
-    if (ticks > MAX_TICKS_PER_UPDATE) ticks = MAX_TICKS_PER_UPDATE; // surplus jeté
-    const ahead = Math.min(MAX_AHEAD_TICKS, this.aheadTicks + ticks);
-    if (ahead === this.aheadTicks) return;
-    this.aheadTicks = ahead;
-    this.repredict([]);
+    if (ahead >= MAX_AHEAD_TICKS) lead = MAX_AHEAD_TICKS * TICK_MS;
+    this.leadMs = lead;
+    if (this.aheadTicks !== before) this.repredict([]);
   }
 
   /**
@@ -172,9 +221,16 @@ export class RemoteSession implements Session {
     // Message d'une autre partie (redémarrage à un nombre de joueurs différent) : ignoré.
     if (!state || state.players.length !== this.server.players.length) return;
     const now = this.clock();
+    const prevHorizon = this.synced ? this.horizonTick : null;
+    /** Position continue (ms, échelle des ticks serveur) de l'horizon précédent, à cet instant. */
+    const prevPos = this.server.tick * TICK_MS + this.leadNow(now);
     this.server = state;
     this.synced = true;
     this.pushSnapshot(now, state);
+    this.arrivals.push(now - state.tick * TICK_MS);
+    if (this.arrivals.length > ARRIVAL_WINDOW) this.arrivals.shift();
+    /** Instant où cet état serait arrivé sans gigue. */
+    const anchor = Math.min(...this.arrivals) + state.tick * TICK_MS;
 
     if (this.spectator) {
       this.current = state;
@@ -184,29 +240,77 @@ export class RemoteSession implements Session {
 
     // Les intentions accusées ne sont plus rejouées ; la dernière reste la direction maintenue.
     const ack = msg.acks?.[this.localPlayer] ?? 0;
-    let lastAcked: PendingIntent | undefined;
-    while (this.pending.length > 0 && this.pending[0]!.seq <= ack) lastAcked = this.pending.shift();
-    if (lastAcked) {
-      this.ackedHeld = lastAcked.dir;
-      const sample = now - lastAcked.sentAt;
-      if (Number.isFinite(sample) && sample >= 0) this.rtt += RTT_ALPHA * (sample - this.rtt);
+    const acked: SentIntent[] = [];
+    while (this.pending.length > 0 && this.pending[0]!.seq <= ack) acked.push(this.pending.shift()!);
+    if (acked.length > 0) {
+      const last = acked[acked.length - 1]!;
+      this.ackedHeld = last.dir;
+      // Une direction retenue par la recharge retarde son accusé et celui des suivantes : pas de mesure.
+      const sample = now - last.sentAt;
+      if (!acked.some((i) => i.expectWait) && Number.isFinite(sample) && sample >= 0) {
+        this.rttSamples.push(sample);
+        if (this.rttSamples.length > RTT_WINDOW) this.rttSamples.shift();
+        this.leadSamples.push(anchor - last.sentAt);
+        if (this.leadSamples.length > RTT_WINDOW) this.leadSamples.shift();
+      }
     }
-    this.aheadTicks = estimateAheadTicks(this.rtt);
-    this.repredict(msg.events ?? []);
+
+    // Horizon : un RTT d'avance (en continu : la partie fractionnaire est la phase du prochain
+    // tick local, si bien que l'horizon atteint ceil(RTT / TICK_MS) ticks dans le tick qui suit),
+    // sans reculer de plus d'un tick sur l'horizon précédent (gigue).
+    const clampLead = (ms: number): number => Math.min(MAX_AHEAD_TICKS * TICK_MS, Math.max(0, ms));
+    // Un état en retard sur la ligne d'arrivée (gigue au retour) : le serveur est d'autant plus loin.
+    const late = Math.min(MAX_LATE_COMPENSATION_MS, Math.max(0, now - anchor));
+    const target = this.targetLeadMs() + late;
+    this.leadMs = clampLead(prevHorizon === null ? target : Math.max(target, prevPos - state.tick * TICK_MS - TICK_MS));
+    this.leadAt = now;
+    let predicted = this.predictAt(this.aheadTicks);
+    if (prevHorizon !== null && this.horizonTick < prevHorizon) {
+      // Reculer d'un tick n'est permis que s'il ne défait rien de visible (un pas fait au
+      // dernier tick reviendrait en arrière) ; sinon l'horizon reste où il était.
+      const keep = clampLead((prevHorizon - state.tick) * TICK_MS);
+      const kept = this.predictAt(Math.floor(keep / TICK_MS));
+      if (!sameLocalPosition(predicted, kept, this.localPlayer)) {
+        this.leadMs = keep;
+        predicted = kept;
+      }
+    }
+    this.current = predicted;
+    this.emit(msg.events ?? []);
+  }
+
+  /** Avance à l'instant `now` (l'avance croît avec le temps écoulé depuis son calcul). */
+  private leadNow(now: number): number {
+    // Avant le premier état serveur, ou partie finie : rien n'avance.
+    if (!this.synced || this.server.status !== 'playing') return this.leadMs;
+    return Math.min(MAX_AHEAD_TICKS * TICK_MS, this.leadMs + Math.max(0, now - this.leadAt));
+  }
+
+  /**
+   * Avance visée (ms) sur un état arrivé sans gigue : le RTT réseau. Chaque mesure (accusé reçu,
+   * rapporté à la ligne d'arrivée, moins l'envoi) vaut RTT + attente du tick serveur suivant
+   * (0 à TICK_MS) : le RTT est donc dans ]max - TICK_MS, min]. On prend le milieu de cet
+   * intervalle ; s'il est vide (gigue à l'aller), min - TICK_MS / 2. Avant toute mesure :
+   * INITIAL_RTT_MS. Borné à MAX_ESTIMATED_AHEAD_TICKS ticks.
+   */
+  private targetLeadMs(): number {
+    let lead = INITIAL_RTT_MS;
+    if (this.leadSamples.length > 0) {
+      const min = Math.min(...this.leadSamples);
+      const low = Math.max(...this.leadSamples) - TICK_MS;
+      lead = low < min ? (low + min) / 2 : min - TICK_MS / 2;
+    }
+    return Math.min(MAX_ESTIMATED_AHEAD_TICKS * TICK_MS, Math.max(0, lead));
+  }
+
+  private predictAt(aheadTicks: number): GameState {
+    // Le serveur n'envoie pas les intentions des autres : on les suppose relâchées.
+    const othersHeld = this.server.players.map(() => null);
+    return predict(this.level, this.server, this.localPlayer, this.pending, othersHeld, aheadTicks, this.ackedHeld);
   }
 
   private repredict(events: GameEvent[]): void {
-    // Le serveur n'envoie pas les intentions des autres : on les suppose relâchées.
-    const othersHeld = this.server.players.map(() => null);
-    this.current = predict(
-      this.level,
-      this.server,
-      this.localPlayer,
-      this.pending,
-      othersHeld,
-      this.aheadTicks,
-      this.ackedHeld,
-    );
+    this.current = this.predictAt(this.aheadTicks);
     this.emit(events);
   }
 
@@ -224,4 +328,11 @@ export class RemoteSession implements Session {
     const state = this.current;
     for (const cb of [...this.listeners]) cb(state, events);
   }
+}
+
+/** Même case pour le joueur local. */
+function sameLocalPosition(a: GameState, b: GameState, local: number): boolean {
+  const pa = a.players[local];
+  const pb = b.players[local];
+  return !!pa && !!pb && pa.x === pb.x && pa.y === pb.y;
 }
