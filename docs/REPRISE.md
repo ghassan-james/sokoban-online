@@ -40,8 +40,8 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
 2. **Tests à la main dans le navigateur** :
    - Solo : jouer le niveau 1 en entier, puis le niveau 4 corrigé. Vérifier la pause, la victoire, la défaite, le redimensionnement de la fenêtre et la sauvegarde.
    - Coop avec deux onglets : créer une salle, la rejoindre par le lien, jouer `coop/001` jusqu'à la victoire, fermer un onglet en pleine partie, voter pour recommencer.
-3. **Tâche 7, mise en ligne du jeu** : créer le dépôt public `ghassan-james/sokoban-online` (avec l'accord de Ghassan), puis le déployer sur GitHub Pages avec `BASE_PATH=/sokoban-online/`.
-4. **Tâche 11, mise en ligne du serveur** : c'est Ghassan qui crée le compte Render. Fixer la version de Node, et faire échouer le build Pages si `VITE_SERVER_URL` est vide.
+3. ~~Tâche 7, mise en ligne du jeu~~ : **faite**. Le jeu est sur https://ghassan-james.github.io/sokoban-online/ et se redéploie automatiquement à chaque push sur `main` (`.github/workflows/pages.yml`).
+4. ~~Tâche 11, mise en ligne du serveur~~ : **faite**. Le serveur tourne sur https://sokoban-online-server.onrender.com (offre gratuite de Render, configurée par `render.yaml` ; il se met en veille quand personne ne joue). L'adresse est passée au build du jeu par la variable de dépôt GitHub `SERVER_URL` (`wss://sokoban-online-server.onrender.com`). Un test de bout en bout à travers Internet a réussi : création de salle, jonction, lancement de `coop/001`, réception des états.
 5. **Étapes suivantes du document de conception** :
    - étape 3 : pouvoirs, objets, obstacles, mort et fantômes ;
    - étape 4 : solveur et refonte des niveaux ;
