@@ -316,4 +316,46 @@ describe('CoopRoom à 3', () => {
     const s = await ic2.next<StateMessage>('state');
     expect(s.state.players).toHaveLength(2);
   });
+
+  it('4 joueurs : C et D reviennent en spectateurs, les votes de A et B suffisent', async () => {
+    const { room: a, box: ia } = await createRoom({ size: 4, name: 'Alice', unlockedMain: 0 });
+    await ia.next('lobby');
+    const { room: b, box: ib } = await joinRoom(a.roomId, 'Bob');
+    const { room: c, box: ic } = await joinRoom(a.roomId, 'Carol');
+    const { room: d, box: id } = await joinRoom(a.roomId, 'Dan');
+    await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 4);
+    a.send('start', {}); // coop/001 : 4 départs
+    await ic.next<LevelMessage>('level');
+    await id.next<LevelMessage>('level');
+    c.reconnection.enabled = false;
+    d.reconnection.enabled = false;
+    const tokenC = c.reconnectionToken;
+    const tokenD = d.reconnectionToken;
+    void c.leave(false);
+    void d.leave(false);
+    await ia.next<StateMessage>('state', (m) => !m.state.players[2]!.alive && !m.state.players[3]!.alive);
+
+    // 2 connectés sur 4 : il faut 2 votes, A et B redémarrent à deux.
+    a.send('restartVote', {});
+    b.send('restartVote', {});
+    await ia.next<LevelMessage>('level', (m) => m.playerCount === 2);
+    await ib.next<LevelMessage>('level', (m) => m.playerCount === 2);
+    await ia.next<VotesMessage>('votes', (m) => m.count === 2); // purge les votes de la première manche
+
+    const c2 = await colyseus.sdk.reconnect(tokenC);
+    const ic2 = inbox(c2);
+    const d2 = await colyseus.sdk.reconnect(tokenD);
+    const id2 = inbox(d2);
+    await ic2.next<LevelMessage>('level', (m) => m.yourIndex === -1);
+    await id2.next<LevelMessage>('level', (m) => m.yourIndex === -1);
+
+    // Le vote d'un spectateur est ignoré ; le seuil ne compte que A et B (2 sur 2, pas 3 sur 4).
+    c2.send('restartVote', {});
+    a.send('restartVote', {});
+    expect(await ia.next<VotesMessage>('votes', (m) => m.count === 1)).toEqual({ count: 1, needed: 2 });
+    b.send('restartVote', {});
+    await ia.next<LevelMessage>('level');
+    const s = await ia.next<StateMessage>('state', (m) => m.state.tick === 1);
+    expect(s.state.tick).toBe(1);
+  });
 });

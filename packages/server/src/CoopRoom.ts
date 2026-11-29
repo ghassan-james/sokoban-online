@@ -229,6 +229,8 @@ export class CoopRoom extends Room {
     if (!game || this.phase !== 'playing') return;
     const index = this.slotIndexOf(client);
     if (index < 0 || !this.slots[index]!.connected) return;
+    // Les spectateurs (hors de la partie) ne votent pas.
+    if (!game.gameSlots.includes(index)) return;
     game.votes.add(client.sessionId);
     this.checkVotes();
   }
@@ -321,11 +323,12 @@ export class CoopRoom extends Room {
   private checkVotes(): void {
     const game = this.game;
     if (!game || this.phase !== 'playing') return;
-    const connected = this.connectedSlots().length;
-    const needed = Math.floor(connected / 2) + 1;
+    // Électeurs = joueurs connectés qui participent à la partie (pas les spectateurs).
+    const eligible = game.gameSlots.filter((i) => this.slots[i]?.connected).length;
+    const needed = Math.floor(eligible / 2) + 1;
     const msg: VotesMessage = { count: game.votes.size, needed };
     this.broadcast('votes', msg);
-    if (connected > 0 && game.votes.size >= needed) this.restart();
+    if (eligible > 0 && game.votes.size >= needed) this.restart();
   }
 
   /**
