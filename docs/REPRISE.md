@@ -2,7 +2,7 @@
 
 Ce fichier sert à reprendre le travail, avec Claude dans une nouvelle session ou avec une autre IA. Il résume où en est le projet et ce qu'il reste à faire.
 
-État au 29/11/2026 : branche `dev/phases-1-2`. La branche `main` ne contient que les documents.
+État au 29/11/2026 : branche de travail `feat/ressenti`. `main` contient la version en ligne.
 
 ## Documents de référence (à lire dans cet ordre)
 
@@ -50,43 +50,25 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
 
    Chaque étape aura son propre plan.
 
-## Chantier en cours : grille fluide (partie 1 de 3)
+## Chantier en cours : ressenti et personnages (branche `feat/ressenti`)
 
-- Document de conception : `docs/superpowers/specs/2026-11-29-ressenti-avatars-design.md`. Ghassan l'a validé en demandant de « faire directement ».
-- Plan : `docs/superpowers/plans/2026-11-29-grille-fluide.md`.
-- État au 29/11 :
-  - Tâches 1 et 2 faites et relues.
-  - Tâche 3 (prédiction locale) faite, et sa correction aussi (avance d'un RTT complet, placement de chaque intention à son tick). Sa relecture est terminée et **validée** (aucun problème important).
-  - Notes pour la tâche 4, issues de la relecture :
-    - différer d'environ 70 ms un recul d'une case contre le sens de la marche, puis le faire glisser s'il persiste ;
-    - passer à `othersView` la même horloge `performance.now()` que la session ;
-    - ignorer les états reçus par l'ancienne session une fois qu'un nouveau message `level` est arrivé (cas d'un onglet masqué) ;
-    - en option : faire expirer après environ 3 s les échantillons de RTT trop vieux.
-  - **Tâche 4 à faire** : glisse continue, sprites pleins, pose « pousse », effets, saisie en 8 directions (combinaisons de touches et joystick tactile), affichage des autres joueurs via `othersView`, chrono et statut lus depuis l'état serveur, lissage des corrections.
-- La version en ligne contient les tâches 1 à 3. La diagonale existe dans les règles mais ne se joue pas encore : la saisie reste en 4 directions jusqu'à la tâche 4.
-- Ensuite : partie 2 (avatars personnalisables), puis partie 3 (refonte visuelle). Chacune a sa section dans le document de conception, mais pas encore de plan.
-
-## Chantier en cours de conception (avec Ghassan, pas en autonomie)
-
-**Mouvements fluides, latence et nouveau design.** Ghassan a choisi l'**option A, la « grille fluide »** :
-- le jeu reste sur une grille ;
-- le perso glisse en continu avec une animation de marche ;
-- la marche en diagonale est permise sans couper les coins ;
-- les poussées se font seulement en ligne droite ;
-- les sprites remplissent les cases, sans espace vide ;
-- l'ambiance est douce, dans l'esprit de Pokémon ou d'Animal Crossing, mais avec des graphismes **originaux**.
-
-Le principe suivant a été validé par Ghassan le 29/11/2026 :
-- le perso glisse en continu, avec un cycle de marche de 4 images par direction ;
-- marche en 8 directions, la diagonale seulement si les deux cases voisines sont libres ;
-- poussée orthogonale, avec une pose « pousse », sans espace entre le perso et la caisse ;
-- environ 6 cases par seconde en marche, plus lent en poussant ;
-- effets : poussière, rebond sur l'objectif, tremblement contre un mur ;
-- en coop : prédiction locale avec recalage en douceur, lissage des autres joueurs, serveur à 20 calculs par seconde.
-
-Question ouverte : chaque joueur crée-t-il son propre personnage, ou y a-t-il 4 personnages fixes ? Ensuite viendra la direction artistique, à choisir sur maquettes.
-
-En coop, le but est de réduire la latence (prédiction côté client). La conception n'est pas finie : il manque la suite des questions, puis le document de conception à faire approuver par Ghassan. **Aucune IA ne doit coder ce chantier tant que le document n'est pas approuvé.**
+- Conception : `docs/superpowers/specs/2026-11-29-ressenti-avatars-design.md`, sections 3, 4 et 8 (la section 8 contient les demandes de Ghassan du 29/11 au soir).
+- Fait sur `feat/ressenti` (425 tests verts, relecture finale faite, coop testé en local avec 2 clients simulés) :
+  - parties 1 et 2 du document : glisse continue, 8 directions au clavier, joystick tactile, sprites pleins, animations au repos, poses « pousse » et « tourne », effets ;
+  - tourner avant de pousser (`TURN_TICKS = 3`) ;
+  - manette (API Gamepad) ;
+  - choix du temps à la création d'une salle coop (3, 5, 10 ou 20 min, ou sans limite ; 10 min par défaut) ;
+  - avatars personnalisables avec 8 personnages tout faits (écran « Mon personnage »).
+- **À faire ensuite** :
+  - fusionner dans `main`, avec l'accord de Ghassan ;
+  - tester en ligne le coop, les avatars des autres joueurs et une vraie manette ;
+  - partie 3 (refonte visuelle) ;
+  - étape 3 du premier document : pouvoirs, objets, pièges et fantômes. **Aucun niveau n'a encore de pouvoirs.**
+- Points à surveiller :
+  - un joueur qui suit un coéquipier en file et change de direction se tourne d'abord ;
+  - le menu principal ne se pilote pas à la manette ;
+  - le chignon se voit peu avec des cheveux foncés ;
+  - sous Windows, le serveur local tourne à environ 62 ms par tick, et la prédiction saute parfois de 2 cases.
 
 ## File de tâches autonomes
 
@@ -114,7 +96,7 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 - Les bordures des thèmes sont compressées en 256 couleurs, pour que le dossier d'images tienne sous 8 Mo.
 - Côté serveur, `yourIndex: -1` désigne un **spectateur** : un joueur revenu après un redémarrage qui s'est fait sans lui, ou un joueur en trop.
 - Colyseus ne fait pas la différence entre une salle pleine et une partie en cours. Le message affiché est donc « Salle pleine ou partie déjà en cours ».
-- La partie coop utilise toujours un chrono de 180 s, sauf si le niveau en fixe un.
+- En coop, c'est l'hôte qui choisit le temps à la création de la salle, et ce choix remplace celui du niveau.
 - Après le départ de l'hôte, la salle garde la progression (`unlockedMain`) de celui qui l'a créée.
 
 ## Petits défauts connus, non bloquants
