@@ -42,7 +42,7 @@ describe('RemoteSession', () => {
     const cb = vi.fn();
     s.onChange(cb);
     const next = laterState(s.state);
-    const msg: StateMessage = { state: next, events: [{ type: 'moved', player: 0 }] };
+    const msg: StateMessage = { state: next, events: [{ type: 'moved', player: 0 }], acks: [0, 0] };
     emit('state', msg);
     expect(s.state).toBe(next);
     expect(cb).toHaveBeenCalledWith(next, msg.events);
