@@ -12,7 +12,7 @@ Ce fichier sert à reprendre le travail, avec Claude dans une nouvelle session o
 
 ## Ce qui est fait
 
-Tâches 1 à 6 et 8 à 10 du plan. Chacune a été relue, et 277 tests passent.
+Tâches 1 à 6 et 8 à 10 du plan, ainsi que les corrections de la relecture finale. Chaque tâche a été relue, et 280 tests passent.
 
 | Paquet | Contenu |
 |---|---|
@@ -36,10 +36,7 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
 
 ## Ce qu'il reste à faire, dans l'ordre
 
-1. **Corrections demandées par la relecture finale** (avant de fusionner dans `main`) :
-   - `packages/server/src/CoopRoom.ts` (`checkVotes`, `handleRestartVote`) : les spectateurs comptent dans le seuil du vote pour recommencer, mais ils ne peuvent pas voter. Une partie peut donc rester bloquée. Il faut compter uniquement les joueurs présents dans `game.gameSlots`, ignorer les votes des autres, et ajouter un test.
-   - `packages/server/package.json` : `tsx` doit passer dans `dependencies`, car le script `start` en a besoin en production.
-   - `packages/client/src/scenes/GameScene.ts` : ignorer les flèches quand un menu ou la pause est ouvert. Aujourd'hui, le joueur bouge derrière le menu en coop, et fait un pas au moment de la reprise en solo.
+1. ~~Corrections demandées par la relecture finale~~ : **faites**. Elles concernaient le vote bloqué par les spectateurs, la déclaration de `tsx` en dépendance du serveur et les déplacements possibles derrière la pause ou le menu. Elles ont été relues, et 280 tests passent.
 2. **Tests à la main dans le navigateur** :
    - Solo : jouer le niveau 1 en entier, puis le niveau 4 corrigé. Vérifier la pause, la victoire, la défaite, le redimensionnement de la fenêtre et la sauvegarde.
    - Coop avec deux onglets : créer une salle, la rejoindre par le lien, jouer `coop/001` jusqu'à la victoire, fermer un onglet en pleine partie, voter pour recommencer.
@@ -79,6 +76,8 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 - Aucune limite de création de salles par adresse IP (à ajouter avant une sortie publique).
 - `MAX_MAIN_LEVELS = 140` est écrit en dur dans `CoopRoom.ts`.
 - `express` et `@colyseus/tools` sont des dépendances inutilisées.
+- Une touche encore enfoncée à la fermeture d'un menu ne fait rien tant qu'elle n'est pas relâchée puis enfoncée à nouveau.
+- Un joueur qui a voté puis s'est déconnecté reste compté dans le vote en cours.
 
 ## Pour une autre IA
 
