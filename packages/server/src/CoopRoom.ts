@@ -12,14 +12,17 @@ import {
   createState,
   ERRORS,
   MAX_NAME_LENGTH,
+  nextLevelId,
   NOT_ENOUGH_PLAYERS_RESTART_MS,
   RECONNECTION_SECONDS,
   step,
   TICK_MS,
+  unlockedAfterWin,
 } from '@sokoban/core';
 import type {
   Dir,
   GameState,
+  GameStatus,
   LevelDef,
   LevelMessage,
   LobbyMessage,
@@ -45,6 +48,24 @@ const MAX_MAIN_LEVELS = 140;
 export function pickGameSlots(connected: readonly number[], starts: number): { players: number[]; spectators: number[] } {
   const n = Math.max(0, Math.min(connected.length, starts, 4));
   return { players: connected.slice(0, n), spectators: connected.slice(n) };
+}
+
+/**
+ * Salle après une partie terminée. Victoire : main/NNN débloque main/NNN+1 et le niveau
+ * suivant de la même liste (ordre `ids`, celui du manifeste) est présélectionné — le même
+ * s'il était le dernier. Défaite : rien ne change (« Recommencer » rejoue le niveau).
+ */
+export function progressAfterGame(
+  room: { levelId: string; unlockedMain: number },
+  status: GameStatus,
+  ids: readonly string[],
+  maxMain: number,
+): { levelId: string; unlockedMain: number } {
+  if (status !== 'won') return { ...room };
+  return {
+    levelId: nextLevelId(room.levelId, ids),
+    unlockedMain: unlockedAfterWin(room.unlockedMain, room.levelId, maxMain),
+  };
 }
 
 type Phase = 'lobby' | 'playing' | 'restarting';
@@ -283,6 +304,14 @@ export class CoopRoom extends Room {
     this.broadcast('state', msg);
 
     if (state.status !== 'playing') {
+      const next = progressAfterGame(
+        { levelId: this.levelId, unlockedMain: this.unlockedMain },
+        state.status,
+        [...getLevels().keys()],
+        MAX_MAIN_LEVELS,
+      );
+      this.levelId = next.levelId;
+      this.unlockedMain = next.unlockedMain;
       this.backToLobby();
     } else if (!canStillWin(game.level, state)) {
       this.phase = 'restarting';

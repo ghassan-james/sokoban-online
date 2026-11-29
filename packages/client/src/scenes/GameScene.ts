@@ -1,9 +1,12 @@
 // Partie : plateau, barre du haut, entrées et fins de niveau.
 // Solo (LocalSession) : pause qui fige le temps, dialogues de fin.
 // En ligne (RemoteSession) : le serveur fait foi ; Échap ouvre un menu sans figer le temps,
-// votes et bandeaux d'information, retour à la salle d'attente quand le serveur y revient.
+// votes et bandeaux d'information. En fin de partie, une boîte reste affichée : l'hôte relance
+// (le serveur a déjà présélectionné le niveau suivant) ou va choisir un niveau, les autres
+// attendent ; un nouveau 'level' fait entrer tout le monde dans la partie suivante.
 
 import * as Phaser from 'phaser';
+import { nextLevelId } from '@sokoban/core';
 import type { ErrorMessage, GameEvent, GameState, LevelMessage, VotesMessage } from '@sokoban/core';
 import { dpadReserve, InputController } from '../input';
 import { computeBoardLayout } from '../layout';
@@ -11,13 +14,14 @@ import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
 import { BoardView } from '../render/BoardView';
 import { loadSave, recordWin, writeSave } from '../save';
+import { endChoices } from '../session/endChoices';
 import { gateIntent } from '../session/intentGate';
 import { LocalSession } from '../session/LocalSession';
 import { RemoteSession } from '../session/RemoteSession';
 import { gamePlayerNames, type RoomLink } from '../session/RoomLink';
 import type { Session } from '../session/Session';
 import { BACKGROUND_KEY } from '../themes';
-import { ACCENT, createButton, Dialog, FONT } from '../ui/Dialog';
+import { createButton, Dialog, FONT } from '../ui/Dialog';
 import { Hud, hudHeight } from '../ui/Hud';
 import type { LobbySceneData } from './LobbyScene';
 
@@ -29,8 +33,6 @@ export interface GameSceneData {
 
 type DialogKind = 'pause' | 'end' | 'menu';
 
-/** Temps laissé pour lire « Victoire ! » avant de revenir à la salle. */
-const END_DELAY_MS = 2500;
 const SPECTATOR_TEXT = 'Spectateur — tu rejoindras au prochain redémarrage';
 const DANGER = '#ff7b7b';
 
@@ -48,8 +50,10 @@ export class GameScene extends Phaser.Scene {
   /** Partie en ligne (null en solo). */
   private online: { link: RoomLink; level: LevelMessage; names: string[] } | null = null;
   private onlineOffs: (() => void)[] = [];
-  /** Fin de partie vue dans les 'state' (en ligne) : on attend un peu avant la salle. */
+  /** Fin de partie vue dans les 'state' (en ligne) : la boîte de fin reste jusqu'à une action. */
   private ended: 'won' | 'lost' | null = null;
+  /** Dernier refus du serveur pendant la boîte de fin (ex. plus assez de joueurs pour relancer). */
+  private endError: string | null = null;
   /** Changement de scène déjà demandé (les messages suivants sont ignorés). */
   private leaving = false;
   private firstSync = false;
@@ -66,6 +70,7 @@ export class GameScene extends Phaser.Scene {
     this.dialog = null;
     this.dialogKind = null;
     this.ended = null;
+    this.endError = null;
     this.leaving = false;
     this.firstSync = !!data.online;
     this.onlineOffs = [];
@@ -175,10 +180,17 @@ export class GameScene extends Phaser.Scene {
 
     this.onlineOffs.push(
       link.onMessage('level', (msg: LevelMessage) => this.restartWith(msg)),
-      link.onMessage('lobby', () => this.backToLobby()),
+      // En fin de partie, le 'lobby' annonce la salle d'après-partie : on reste sur la boîte
+      // de fin (l'hôte a pu changer), sinon (joueurs partis…) on retourne à la salle.
+      link.onMessage('lobby', () => (this.ended ? this.showEndDialog() : this.backToLobby())),
       link.onMessage('votes', (msg: VotesMessage) => this.showVotes(msg)),
       link.onMessage('notEnoughPlayers', () => this.setNotice('Pas assez de joueurs — on recommence', DANGER)),
-      link.onMessage('error', (msg: ErrorMessage) => this.setNotice(msg.message, DANGER, 4000)),
+      link.onMessage('error', (msg: ErrorMessage) => {
+        if (this.ended) {
+          this.endError = msg.message;
+          this.showEndDialog();
+        } else this.setNotice(msg.message, DANGER, 4000);
+      }),
       link.onConnection((up) =>
         up ? this.setNotice('Reconnecté', '#ffffff', 2000) : this.setNotice('Connexion perdue, reconnexion…', DANGER),
       ),
@@ -206,7 +218,7 @@ export class GameScene extends Phaser.Scene {
     this.votesText?.setText(`Recommencer : ${msg.count}/${msg.needed}`).setVisible(msg.count > 0);
   }
 
-  /** Nouveau départ décidé par le serveur (vote, manque de joueurs). */
+  /** Nouveau départ décidé par le serveur (vote, manque de joueurs, relance de l'hôte après la fin). */
   private restartWith(level: LevelMessage): void {
     if (this.leaving || !this.online) return;
     this.leaving = true;
@@ -214,13 +226,47 @@ export class GameScene extends Phaser.Scene {
     this.scene.restart(data);
   }
 
-  /** Le serveur est revenu à la salle d'attente (fin de partie ou joueurs partis). */
+  /** Vers la salle d'attente : le serveur y est revenu (joueurs partis) ou le joueur l'a choisi en fin de partie. */
   private backToLobby(): void {
     if (this.leaving || !this.online) return;
     this.leaving = true;
     const data: LobbySceneData = { link: this.online.link, ...(this.ended ? { result: this.ended } : {}) };
-    if (this.ended) this.time.delayedCall(END_DELAY_MS, () => this.scene.start('lobby', data));
-    else this.scene.start('lobby', data);
+    this.scene.start('lobby', data);
+  }
+
+  /** Boîte de fin en ligne, reconstruite à chaque 'lobby' (l'hôte peut avoir changé). */
+  private showEndDialog(): void {
+    const online = this.online;
+    if (!online || !this.ended || this.leaving) return;
+    const lobby = online.link.lobby;
+    const set = getLevelSet();
+    const ids = [...set.main, ...set.coop].map((l) => l.id);
+    const isHost = !!lobby && lobby.hostIndex === lobby.yourIndex;
+    const choices = endChoices({
+      result: this.ended,
+      isHost,
+      isSpectator: this.spectator,
+      isLastLevel: nextLevelId(this.levelId, ids) === this.levelId,
+    });
+    const message = choices.message ?? (isHost ? (this.endError ?? undefined) : undefined);
+    this.showDialog(
+      'end',
+      new Dialog(this, {
+        title: choices.title,
+        ...(this.ended === 'lost' ? { titleColor: '#ff5c5c' } : {}),
+        ...(message ? { message } : {}),
+        buttons: choices.buttons.map((b) => ({
+          label: b.label,
+          onClick: b.action === 'start' ? () => this.requestNextGame() : () => this.backToLobby(),
+        })),
+      }),
+    );
+  }
+
+  /** L'hôte relance : le serveur répond par un 'level' (→ restartWith) ou par une erreur. */
+  private requestNextGame(): void {
+    this.endError = null;
+    this.online?.link.send('start', {});
   }
 
   private toMenu(message?: string): void {
@@ -332,8 +378,8 @@ export class GameScene extends Phaser.Scene {
         writeSave(saved);
         this.hud.setScore(saved.score);
       }
-      this.closeDialog();
-      this.setNotice('Victoire !', ACCENT);
+      this.votesText?.setVisible(false);
+      this.showEndDialog();
       return;
     }
     const saved = recordWin(loadSave(), this.levelId, mainLevels.length);
@@ -361,8 +407,8 @@ export class GameScene extends Phaser.Scene {
   private onLost(): void {
     if (this.online) {
       this.ended = 'lost';
-      this.closeDialog();
-      this.setNotice('Temps écoulé', '#ff5c5c');
+      this.votesText?.setVisible(false);
+      this.showEndDialog();
       return;
     }
     this.showDialog(

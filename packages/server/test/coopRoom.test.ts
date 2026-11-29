@@ -5,13 +5,15 @@ import {
   ERRORS,
   ROOM_CODE_ALPHABET,
   type CreateOptions,
+  type Dir,
+  type GameState,
   type LevelMessage,
   type LobbyMessage,
   type StateMessage,
   type VotesMessage,
 } from '@sokoban/core';
 import { createGameServer } from '../src/app';
-import { CoopRoom, pickGameSlots } from '../src/CoopRoom';
+import { CoopRoom, pickGameSlots, progressAfterGame } from '../src/CoopRoom';
 import { generateRoomCode } from '../src/roomCode';
 
 // --- Boîte de réception : mémorise tous les messages d'une connexion ---------
@@ -94,6 +96,36 @@ async function startedCoop(): Promise<{ a: SDKRoom; b: SDKRoom; ia: Inbox; ib: I
   await ia.next<LevelMessage>('level');
   await ib.next<LevelMessage>('level');
   return { a, b, ia, ib };
+}
+
+
+const MOVE_DIRS: Record<string, Dir> = { U: 'up', D: 'down', L: 'left', R: 'right' };
+
+/**
+ * Joue une solution en ligne (même notation que packages/core/test/levelsFiles.test.ts :
+ * une lettre par joueur, `.` = immobile). Avant chaque coup on attend que les joueurs
+ * concernés soient prêts, puis on renvoie l'appui à ceux qui n'ont pas encore bougé.
+ */
+async function playOnline(rooms: SDKRoom[], box: Inbox, moves: string[]): Promise<GameState> {
+  let state = (await box.next<StateMessage>('state')).state;
+  for (const [i, move] of moves.entries()) {
+    const dirs = [...move].map((c) => (c === '.' ? null : MOVE_DIRS[c]!));
+    const pending = new Set(dirs.flatMap((d, p) => (d ? [p] : [])));
+    for (let tries = 0; pending.size > 0; tries++) {
+      if (tries >= 5) throw new Error(`coup ${i} (${move}) : personne n'a bougé`);
+      while ([...pending].some((p) => state.players[p]!.cooldown > 1)) state = (await box.next<StateMessage>('state')).state;
+      for (const p of pending) {
+        rooms[p]!.send('intent', { dir: dirs[p] });
+        rooms[p]!.send('intent', { dir: null });
+      }
+      for (let k = 0; k < 4 && pending.size > 0 && state.status === 'playing'; k++) {
+        const m = await box.next<StateMessage>('state');
+        state = m.state;
+        for (const e of m.events) if (e.type === 'moved') pending.delete(e.player);
+      }
+    }
+  }
+  return state;
 }
 
 // --- Tests -------------------------------------------------------------------
@@ -261,6 +293,85 @@ describe('CoopRoom', () => {
     expect(lobby.hostIndex).toBe(1);
     b.send('chooseLevel', { levelId: 'coop/002' });
     await ib.next<LobbyMessage>('lobby', (m) => m.levelId === 'coop/002');
+  });
+
+  it('victoire sur coop/001 → le lobby suivant présélectionne coop/002', async () => {
+    const { a, b, ia, ib } = await startedCoop();
+    const end = await playOnline([a, b], ia, ['RL', 'RL', 'D.', '.L', 'DD', 'DD']);
+    expect(end.status).toBe('won');
+    // Lobbys d'avant-partie encore en boîte : on attend celui d'après la victoire (sinon délai dépassé).
+    await ia.next<LobbyMessage>('lobby', (m) => m.levelId === 'coop/002');
+    await ib.next<LobbyMessage>('lobby', (m) => m.levelId === 'coop/002');
+    // « Niveau suivant » = simple 'start' de l'hôte.
+    a.send('start', {});
+    expect((await ib.next<LevelMessage>('level')).levelId).toBe('coop/002');
+  });
+
+  it('victoire sur main/001 → main/002 débloqué pour la salle (malgré unlockedMain: 1)', async () => {
+    const { room: a, box: ia } = await createRoom({ size: 2, name: 'Alice', unlockedMain: 1 });
+    await ia.next('lobby');
+    const { room: b, box: ib } = await joinRoom(a.roomId, 'Bob');
+    await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+    a.send('chooseLevel', { levelId: 'main/002' });
+    expect(await ia.next<{ message: string }>('error')).toEqual({ message: ERRORS.levelLocked });
+    a.send('chooseLevel', { levelId: 'main/001' });
+    await ia.next<LobbyMessage>('lobby', (m) => m.levelId === 'main/001');
+    a.send('start', {});
+    await ia.next<LevelMessage>('level');
+    await ib.next<LevelMessage>('level');
+    const end = await playOnline([a, b], ia, ['DR', 'U.', 'L.', 'L.', 'R.', 'U.', 'U.']);
+    expect(end.status).toBe('won');
+    expect((await ia.next<LobbyMessage>('lobby')).levelId).toBe('main/002');
+
+    // On s'en éloigne puis on y revient : accepté, sans « Niveau non débloqué ».
+    a.send('chooseLevel', { levelId: 'coop/001' });
+    await ia.next<LobbyMessage>('lobby', (m) => m.levelId === 'coop/001');
+    a.send('chooseLevel', { levelId: 'main/002' });
+    await ia.next<LobbyMessage>('lobby', (m) => m.levelId === 'main/002');
+    expect(ia.has('error')).toBe(false);
+    // Pas plus loin que le suivant.
+    a.send('chooseLevel', { levelId: 'main/003' });
+    expect(await ia.next<{ message: string }>('error')).toEqual({ message: ERRORS.levelLocked });
+  });
+});
+
+describe('progressAfterGame', () => {
+  const ids = ['main/001', 'main/002', 'main/003', 'coop/001', 'coop/002', 'coop/003'];
+
+  it('victoire sur main/NNN : débloque et présélectionne main/NNN+1', () => {
+    expect(progressAfterGame({ levelId: 'main/001', unlockedMain: 1 }, 'won', ids, 3)).toEqual({
+      levelId: 'main/002',
+      unlockedMain: 2,
+    });
+    expect(progressAfterGame({ levelId: 'main/002', unlockedMain: 0 }, 'won', ids, 3)).toEqual({
+      levelId: 'main/003',
+      unlockedMain: 3,
+    });
+  });
+
+  it('victoire sur le dernier niveau de sa liste : même niveau, plafond respecté', () => {
+    expect(progressAfterGame({ levelId: 'main/003', unlockedMain: 3 }, 'won', ids, 3)).toEqual({
+      levelId: 'main/003',
+      unlockedMain: 3,
+    });
+    expect(progressAfterGame({ levelId: 'coop/003', unlockedMain: 2 }, 'won', ids, 3)).toEqual({
+      levelId: 'coop/003',
+      unlockedMain: 2,
+    });
+  });
+
+  it('victoire coop : niveau coop suivant, progression principale inchangée', () => {
+    expect(progressAfterGame({ levelId: 'coop/001', unlockedMain: 2 }, 'won', ids, 3)).toEqual({
+      levelId: 'coop/002',
+      unlockedMain: 2,
+    });
+  });
+
+  it('défaite : rien ne change (Recommencer rejoue le même niveau)', () => {
+    expect(progressAfterGame({ levelId: 'main/001', unlockedMain: 1 }, 'lost', ids, 3)).toEqual({
+      levelId: 'main/001',
+      unlockedMain: 1,
+    });
   });
 });
 
