@@ -14,7 +14,7 @@ export const ROOM_CODE_LENGTH = 5;
 export const MAX_NAME_LENGTH = 16;
 
 /** Durée par défaut d'une partie coop quand le niveau n'impose pas la sienne. */
-export const COOP_DEFAULT_TIME_LIMIT_SEC = 180;
+export const COOP_DEFAULT_TIME_LIMIT_SEC = 1000;
 
 /** Délai entre « pas assez de joueurs » et le redémarrage automatique. */
 export const NOT_ENOUGH_PLAYERS_RESTART_MS = 3000;
