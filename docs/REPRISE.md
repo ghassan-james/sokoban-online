@@ -64,6 +64,11 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
   - tester en ligne le coop, les avatars des autres joueurs et une vraie manette ;
   - partie 3 (refonte visuelle) ;
   - étape 3 du premier document : pouvoirs, objets, pièges et fantômes. **Aucun niveau n'a encore de pouvoirs.**
+- **Demandes de Ghassan du 29/11 au soir, à faire après la remise à zéro de sa limite :**
+  - persos : taille réduite (« Moyenne » = 0,85 case) et réglage Petite/Moyenne/Grande dans « Mon personnage » : **fait** ;
+  - les avatars font trop féminins et trop « Animal Crossing/Tomodachi » : refaire les 8 persos et l'éditeur **dans la même direction artistique que le perso de base** (les images actuelles du joueur), en variantes de ce perso, avec des persos masculins et féminins ;
+  - décors (murs, sol, cadres) : on voit les images découpées, il faut un rendu lisse et intégré (partie 3) ;
+  - image de fond : le perso en haut à gauche a 3 jambes, à corriger.
 - Points à surveiller :
   - un joueur qui suit un coéquipier en file et change de direction se tourne d'abord ;
   - le menu principal ne se pilote pas à la manette ;

@@ -21,6 +21,7 @@ import {
   TURN_PIVOT_MS,
 } from './motion';
 import { playerPose, type AvatarPose } from '../avatar/frames';
+import { avatarScale } from '../avatar/storage';
 import { alphaBounds, fitInBox, VISIBLE_FRAME } from './sprite';
 
 /** Teintes des joueurs 2 à 4 (le joueur 1 garde ses couleurs). */
@@ -158,6 +159,8 @@ export class BoardView {
   private readonly effects = new Set<Phaser.GameObjects.GameObject>();
   private current: BoardLayout = { tile: 64, x: 0, y: 0, framePad: 58 };
   private readonly localPlayer: number;
+  /** Taille des persos choisie dans « Mon personnage » (lue à la création du plateau). */
+  private readonly playerScale = avatarScale();
   private readonly deferStepBack: boolean;
   private readonly remoteDelayMs: number;
   private readonly timers = new Set<Phaser.Time.TimerEvent>();
@@ -311,7 +314,7 @@ export class BoardView {
       const m = this.players[i];
       if (!m) return;
       if (t.style.fontSize !== `${size}px`) t.setFontSize(size);
-      t.setPosition(m.img.x, m.img.y - tile * PLAYER_HEIGHT + 2).setAlpha(m.img.alpha);
+      t.setPosition(m.img.x, m.img.y - tile * PLAYER_HEIGHT * this.playerScale + 2).setAlpha(m.img.alpha);
     });
   }
 
@@ -475,7 +478,7 @@ export class BoardView {
       const shake = i === this.localPlayer ? shakeOffset(now - m.shakeAt) : 0;
       const key = this.playerTexture(i, m.facing, playerPose({ pushing: pushPose, moving, travel: m.travel, blink }));
       const frame = this.visibleFrame(key);
-      const fit = fitInBox(frame.w, frame.h, tile * PLAYER_WIDTH, tile * PLAYER_HEIGHT);
+      const fit = fitInBox(frame.w, frame.h, tile * PLAYER_WIDTH * this.playerScale, tile * PLAYER_HEIGHT * this.playerScale);
       m.img
         .setTexture(key, frame.name)
         .setDisplaySize(fit.w * sx, fit.h * sy)

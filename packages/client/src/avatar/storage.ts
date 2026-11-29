@@ -35,3 +35,40 @@ export function saveAvatar(avatar: AvatarConfig, storage: Storage | null = defau
     // Stockage indisponible : l'avatar ne sera simplement pas mémorisé.
   }
 }
+
+// --- Taille des personnages à l'écran (réglage propre à cet appareil) ----------------------
+
+export const AVATAR_SIZE_KEY = 'sokoban-online/avatar-size/v1';
+
+/** Tailles proposées : facteur appliqué à la boîte du joueur (1 = toute la largeur de la case). */
+export const AVATAR_SIZES = [
+  { label: 'Petite', scale: 0.72 },
+  { label: 'Moyenne', scale: 0.85 },
+  { label: 'Grande', scale: 1 },
+] as const;
+
+/** Taille par défaut : « Moyenne ». */
+export const DEFAULT_AVATAR_SIZE = 1;
+
+export function loadAvatarSize(storage: Storage | null = defaultStorage()): number {
+  try {
+    const n = Number(storage?.getItem(AVATAR_SIZE_KEY));
+    const raw = storage?.getItem(AVATAR_SIZE_KEY);
+    if (raw == null || !Number.isInteger(n) || n < 0 || n >= AVATAR_SIZES.length) return DEFAULT_AVATAR_SIZE;
+    return n;
+  } catch {
+    return DEFAULT_AVATAR_SIZE;
+  }
+}
+
+export function saveAvatarSize(index: number, storage: Storage | null = defaultStorage()): void {
+  try {
+    storage?.setItem(AVATAR_SIZE_KEY, String(index));
+  } catch {
+    // Stockage indisponible : la taille ne sera pas mémorisée.
+  }
+}
+
+export function avatarScale(storage: Storage | null = defaultStorage()): number {
+  return AVATAR_SIZES[loadAvatarSize(storage)]!.scale;
+}

@@ -18,7 +18,7 @@ import {
 } from '@sokoban/core';
 import { PORTRAIT, walkPose, type AvatarPose, type AvatarView } from '../avatar/frames';
 import { CHOICE_NAMES, PART_LABELS, swatchFor } from '../avatar/palette';
-import { loadAvatar, saveAvatar } from '../avatar/storage';
+import { AVATAR_SIZES, loadAvatar, loadAvatarSize, saveAvatar, saveAvatarSize } from '../avatar/storage';
 import { avatarTexture, ensureAvatarTextures, touchAvatar } from '../avatar/textures';
 import { mergePads, pressedNow, readPad, type PadButtons, type PadLike } from '../gamepad';
 import { BACKGROUND_KEY } from '../themes';
@@ -281,13 +281,22 @@ export class AvatarScene extends Phaser.Scene {
   }
 
   private buildButtons(x: number, cy: number, w: number, btnH: number): void {
-    const bw = (w - 10) / 2;
-    const fontSize = w < 400 ? 17 : 19;
-    createButton(this, x + bw / 2, cy, bw, btnH, 'Au hasard', () => this.setAvatar(randomAvatar(Math.random)), { fontSize });
-    createButton(this, x + w - bw / 2, cy, bw, btnH, 'Retour', () => this.back(), { fontSize, fill: 0x2f6b3a });
+    const bw = (w - 20) / 3;
+    const fontSize = w < 400 ? 14 : 18;
+    const xs = [x + bw / 2, x + w / 2, x + w - bw / 2];
+    const sizeLabel = (): string => `Taille : ${AVATAR_SIZES[loadAvatarSize()]!.label}`;
+    const nextSize = (): void => {
+      saveAvatarSize((loadAvatarSize() + 1) % AVATAR_SIZES.length);
+      this.build();
+    };
+    const random = (): void => this.setAvatar(randomAvatar(Math.random));
+    createButton(this, xs[0]!, cy, bw, btnH, 'Au hasard', random, { fontSize });
+    createButton(this, xs[1]!, cy, bw, btnH, sizeLabel(), nextSize, { fontSize });
+    createButton(this, xs[2]!, cy, bw, btnH, 'Retour', () => this.back(), { fontSize, fill: 0x2f6b3a });
     this.focusables.push(
-      { x: x + bw / 2, y: cy, w: bw, h: btnH, row: 8, activate: () => this.setAvatar(randomAvatar(Math.random)) },
-      { x: x + w - bw / 2, y: cy, w: bw, h: btnH, row: 8, activate: () => this.back() },
+      { x: xs[0]!, y: cy, w: bw, h: btnH, row: 8, activate: random },
+      { x: xs[1]!, y: cy, w: bw, h: btnH, row: 8, activate: nextSize },
+      { x: xs[2]!, y: cy, w: bw, h: btnH, row: 8, activate: () => this.back() },
     );
   }
 
