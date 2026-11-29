@@ -1,0 +1,19 @@
+{
+  "name": "@sokoban/client",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.test.json"
+  },
+  "dependencies": {
+    "@sokoban/core": "0.0.0",
+    "phaser": "4.2.1"
+  },
+  "devDependencies": {
+    "vite": "8.4.0"
+  }
+}
