@@ -60,9 +60,9 @@ def convert(index, rows):
 
     if len(boxes) != goals:
         if index in EXTRA_BOX_LEVELS and len(boxes) - goals == 2:
-            dist = bfs(grid, player, boxes_block=True)
-            if any(b not in dist for b in boxes):
-                dist = bfs(grid, player, boxes_block=False)
+            # Distance en ignorant les caisses (murs seulement) : avec les caisses
+            # comme obstacles, elles ne seraient jamais atteintes.
+            dist = bfs(grid, player, boxes_block=False)
             loose = [b for b in boxes if grid[b[1]][b[0]] == "$"]  # ordre de lecture
             # tri stable : distance décroissante, égalité -> premier en lecture
             loose.sort(key=lambda b: -dist[b])
