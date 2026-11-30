@@ -354,8 +354,10 @@ export class RemoteSession implements Session {
       }
     }
     this.current = predicted;
-    // Daté de la réception : un recalage part de ce qui est affiché maintenant.
-    this.emit(msg.events ?? []);
+    // Sans avance (réseau très rapide), les pas du joueur local arrivent avec les états : datés
+    // sur la ligne d'arrivée, leur cadence ne dépend pas de la gigue. Avec avance, ils viennent
+    // d'update() ; ce qui change ici est un recalage, qui part de ce qui est affiché maintenant.
+    this.emit(msg.events ?? [], this.aheadTicks === 0 ? Math.min(now, Math.max(anchor, now - TICK_MS)) : undefined);
   }
 
   /** Avance à l'instant `now` (l'avance croît avec le temps écoulé depuis son calcul). */

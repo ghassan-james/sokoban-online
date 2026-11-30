@@ -276,6 +276,25 @@ describe('RemoteSession', () => {
     expect(at).toEqual([1050]);
   });
 
+  it('sans avance (RTT court), les états sont datés sur la ligne d’arrivée, sans la gigue', () => {
+    let now = 0;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    const base = createState(LEVEL, 2, 180);
+    const at: (number | undefined)[] = [];
+    s.onChange((_st, _ev, t) => at.push(t));
+    for (let tick = 1; tick <= 30; tick++) {
+      now = tick * TICK_MS + (tick % 3) * 4; // gigue de 0 à 8 ms
+      // L'intention envoyée après l'état précédent (seq = tick - 1) est accusée par celui-ci.
+      emit('state', { state: { ...base, tick }, events: [], acks: [tick - 1, 0] });
+      now += 1;
+      s.setIntent(tick % 2 === 0 ? 'up' : null); // accusé au tick suivant : RTT ≈ 50 ms
+    }
+    expect(s.aheadTicks).toBe(0);
+    // Derniers états : datés de tick × TICK_MS (gigue retirée), pas de leur réception.
+    expect(at.slice(-3)).toEqual([28 * TICK_MS, 29 * TICK_MS, 30 * TICK_MS]);
+  });
+
   it("othersView : chaque pas d'un autre joueur glisse comme un pas local, 100 ms plus tard", () => {
     let now = 0;
     const { room, emit } = fakeRoom();
