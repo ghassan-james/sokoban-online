@@ -2,7 +2,7 @@
 // glisse d'une case à l'autre et petites poses (repos, pivot, tremblement). Tout est pur et
 // piloté par une horloge en ms passée en paramètre, pour être testé sans navigateur.
 
-import { DIAGONAL_TICKS, PUSH_TICKS, TICK_MS, WALK_TICKS } from '@sokoban/core';
+import { CONVEYOR_TICKS, DIAGONAL_TICKS, PUSH_TICKS, SLIDE_TICKS, TICK_MS, WALK_TICKS } from '@sokoban/core';
 import type { Dir, MoveKind, OrthoDir } from '@sokoban/core';
 
 const MOVE_TICKS: Record<MoveKind, number> = { walk: WALK_TICKS, diagonal: DIAGONAL_TICKS, push: PUSH_TICKS };
@@ -10,6 +10,11 @@ const MOVE_TICKS: Record<MoveKind, number> = { walk: WALK_TICKS, diagonal: DIAGO
 /** Durée d'un pas affiché : ticks de recharge du mouvement × TICK_MS. */
 export function moveDurationMs(kind: MoveKind): number {
   return MOVE_TICKS[kind] * TICK_MS;
+}
+
+/** Durée d'une case de déplacement forcé : glissade sur la glace ou tapis roulant. */
+export function forcedMoveMs(cause: 'ice' | 'conveyor'): number {
+  return (cause === 'ice' ? SLIDE_TICKS : CONVEYOR_TICKS) * TICK_MS;
 }
 
 /**
@@ -76,6 +81,8 @@ export function glideAt(g: Glide, now: number): { x: number; y: number; moving: 
 export interface MoveOptions {
   deferStepBack?: boolean;
   delayMs?: number;
+  /** Saut de plusieurs cases voulu (téléporteur) : glisse sur toute la durée, pas un recalage. */
+  far?: boolean;
 }
 
 /**
@@ -121,7 +128,7 @@ export class Track {
    * affiché avec le retard d'interpolation).
    */
   moveTo(x: number, y: number, durationMs: number, now: number, opts: MoveOptions = {}): void {
-    const { deferStepBack = false, delayMs = 0 } = opts;
+    const { deferStepBack = false, delayMs = 0, far = false } = opts;
     if (x === this.cellX && y === this.cellY) {
       this.deferred = null; // la prédiction est revenue sur ses pas : rien à montrer
       return;
@@ -129,7 +136,7 @@ export class Track {
     if (this.deferred && this.deferred.x === x && this.deferred.y === y) return;
     this.deferred = null;
     const step = Math.max(Math.abs(x - this.cellX), Math.abs(y - this.cellY));
-    const duration = step === 1 ? durationMs : Math.min(CORRECTION_MS, durationMs);
+    const duration = step === 1 || far ? durationMs : Math.min(CORRECTION_MS, durationMs);
     if (deferStepBack && this.isStepBack(x, y, now)) {
       this.deferred = { x, y, since: now, duration: Math.min(CORRECTION_MS, durationMs) };
       return;

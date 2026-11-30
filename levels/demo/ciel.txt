@@ -1,0 +1,11 @@
+name: Démo ciel
+world: ciel
+time: 300
+powers: teleport=2
+---
+############
+#@  >>>>  .#
+#  $      ,#
+#  ^  $   ,#
+#  ^ <<<< .#
+############

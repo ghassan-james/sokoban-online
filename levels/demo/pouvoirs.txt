@@ -1,0 +1,12 @@
+name: Démo pouvoirs
+world: prairie
+time: 300
+powers: aimant=3 double=2 teleport=2
+---
+##########
+#        #
+# @ $ $$ #
+#        #
+# .   .. #
+#        #
+##########

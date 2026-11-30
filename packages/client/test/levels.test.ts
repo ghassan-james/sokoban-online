@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildLevelSet, getLevel, getLevelSet } from '../src/levels';
+import { buildLevelSet, getLevel, getLevelSet, hasLevel } from '../src/levels';
 
 const text = (name: string): string => `name: ${name}\nworld: prairie\n---\n#####\n#@$.#\n#####\n`;
 
@@ -27,5 +27,14 @@ describe('levels', () => {
 
   it('getLevel refuse un identifiant inconnu', () => {
     expect(() => getLevel('main/999')).toThrow(/main\/999/);
+  });
+
+  it('niveaux de démo (développement) : ouverts par identifiant, absents des listes', () => {
+    for (const id of ['demo/pouvoirs', 'demo/canyon', 'demo/volcan', 'demo/glace', 'demo/ciel', 'demo/espace']) {
+      expect(hasLevel(id)).toBe(true);
+      expect(getLevel(id).id).toBe(id);
+    }
+    const set = getLevelSet();
+    expect([...set.main, ...set.coop].some((l) => l.id.startsWith('demo/'))).toBe(false);
   });
 });

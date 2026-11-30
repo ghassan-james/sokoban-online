@@ -1,4 +1,7 @@
-// Sauvegarde locale (progression, score, réglage du chrono). Pur : pas de Phaser.
+// Sauvegarde locale (progression, score, réglage du chrono, pouvoirs déjà annoncés). Pur : pas de Phaser.
+
+import { parsePowers } from '@sokoban/core';
+import type { PowerId } from '@sokoban/core';
 
 export interface SaveData {
   /** Nombre de niveaux principaux accessibles (1 = seulement le niveau 1). */
@@ -6,6 +9,8 @@ export interface SaveData {
   completed: string[];
   score: number;
   timeLimitSec: number;
+  /** Pouvoirs déjà annoncés par « Nouveau pouvoir : … ! » (une seule fois chacun). */
+  seenPowers: PowerId[];
 }
 
 export const SAVE_KEY = 'sokoban-online/save/v1';
@@ -14,7 +19,7 @@ export const MAX_TIME_SEC = 600;
 export const WIN_POINTS = 10;
 
 function defaults(): SaveData {
-  return { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 180 };
+  return { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 180, seenPowers: [] };
 }
 
 function defaultStorage(): Storage | null {
@@ -44,6 +49,7 @@ export function loadSave(storage?: Storage | null): SaveData {
     out.unlockedMain = Math.max(1, int(p.unlockedMain, 1));
     out.score = Math.max(0, int(p.score, 0));
     out.timeLimitSec = Math.min(MAX_TIME_SEC, Math.max(MIN_TIME_SEC, int(p.timeLimitSec, 180)));
+    out.seenPowers = parsePowers(p.seenPowers);
     if (Array.isArray(p.completed)) {
       out.completed = [...new Set(p.completed.filter((x): x is string => typeof x === 'string'))];
     }
@@ -75,4 +81,9 @@ export function recordWin(data: SaveData, levelId: string, mainCount: number): S
     next.unlockedMain = Math.max(data.unlockedMain, Math.min(mainCount, n + 1));
   }
   return next;
+}
+
+/** Note des pouvoirs comme annoncés (sans doublon). */
+export function markPowersSeen(data: SaveData, powers: readonly PowerId[]): SaveData {
+  return { ...data, seenPowers: parsePowers([...data.seenPowers, ...powers]) };
 }

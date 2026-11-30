@@ -90,16 +90,17 @@ export class Dialog {
       .setStrokeStyle(3, 0xffffff, 0.5);
     const items: Phaser.GameObjects.GameObject[] = [shade, panel];
     let y = height / 2 - panelH / 2 + 28 + titleSize / 2;
-    items.push(
-      scene.add
-        .text(width / 2, y, options.title, {
-          fontFamily: FONT,
-          fontStyle: 'bold',
-          fontSize: `${titleSize}px`,
-          color: options.titleColor ?? ACCENT,
-        })
-        .setOrigin(0.5),
-    );
+    const title = scene.add
+      .text(width / 2, y, options.title, {
+        fontFamily: FONT,
+        fontStyle: 'bold',
+        fontSize: `${titleSize}px`,
+        color: options.titleColor ?? ACCENT,
+      })
+      .setOrigin(0.5);
+    // Titre long (« Tu es tombé dans la lave ») : réduit pour tenir dans la boîte.
+    title.setScale(Math.min(1, (panelW - 32) / Math.max(1, title.width)));
+    items.push(title);
     y += titleSize / 2;
     if (hasMsg) {
       y += 8 + msgSize * 0.8;

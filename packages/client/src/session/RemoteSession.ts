@@ -183,6 +183,11 @@ export class RemoteSession implements Session {
     this.send({ dir: this.sentDir ?? null, power, seq: ++this.seq });
   }
 
+  /** Pas de retour arrière en coop (section 6.5). */
+  undo(): boolean {
+    return false;
+  }
+
   private send(msg: IntentMessage): void {
     // Le serveur l'appliquera au tick qui suit l'horizon prédit à cet instant (il y sera quand elle arrivera).
     const now = this.clock();

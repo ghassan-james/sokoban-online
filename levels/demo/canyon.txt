@@ -1,0 +1,10 @@
+name: Démo canyon
+world: canyon
+time: 300
+---
+############
+#@ s  _  ! #
+#  $  o  | #
+# u  S $ . #
+#  m   .   #
+############

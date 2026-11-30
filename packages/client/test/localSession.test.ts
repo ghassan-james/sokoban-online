@@ -133,4 +133,36 @@ describe('LocalSession', () => {
     s.update(TICK_MS * 10);
     expect(s.state.players[0]).toMatchObject({ x: 5, y: 2 });
   });
+
+  it('undo : annule le dernier pas avec un retour arrière ramassé, sinon ne fait rien', () => {
+    // Le joueur ramasse le retour arrière (u), puis pousse la caisse : undo la ramène.
+    const l = parseLevel('test/u', ['name: U', 'world: classique', '---', '########', '#@u $ .#', '########'].join('\n'));
+    const s = new LocalSession(l, 180);
+    expect(s.undo()).toBe(false); // rien à annuler
+    const stepRight = (): void => {
+      s.setIntent('right');
+      s.setIntent(null);
+      s.update(TICK_MS * (WALK_TICKS + 1));
+    };
+    stepRight(); // x = 2, ramasse le retour
+    expect(s.state.players[0]!.undos).toBe(1);
+    stepRight(); // x = 3
+    expect(s.state.players[0]!.x).toBe(3);
+    const cb = vi.fn();
+    s.onChange(cb);
+    expect(s.undo()).toBe(true);
+    expect(s.state.players[0]).toMatchObject({ x: 2, undos: 0 });
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(s.undo()).toBe(false); // plus de retour arrière
+    expect(s.state.players[0]!.x).toBe(2);
+  });
+
+  it('restart oublie l’historique des pas', () => {
+    const l = parseLevel('test/u', ['name: U', 'world: classique', '---', '########', '#@u $ .#', '########'].join('\n'));
+    const s = new LocalSession(l, 180);
+    s.setIntent('right');
+    s.update(TICK_MS);
+    s.restart();
+    expect(s.undo()).toBe(false);
+  });
 });

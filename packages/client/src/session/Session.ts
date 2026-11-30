@@ -18,6 +18,8 @@ export interface Session {
    * peut agir (gardé pendant la recharge). Une charge n'est consommée que si l'action réussit.
    */
   usePower(power: PowerId): void;
+  /** Retour arrière (solo) : annule le dernier pas si possible. Vrai si quelque chose a été annulé. */
+  undo(): boolean;
   /** À appeler à chaque image avec le temps écoulé. */
   update(deltaMs: number): void;
   /** Appelé après chaque tick (et après restart, avec events vide). Retourne un désabonnement. */

@@ -1,4 +1,6 @@
 // Chargement des niveaux du dépôt (levels/) : intégrés au bundle par Vite.
+// En développement seulement, les niveaux de levels/demo/ (hors manifeste) s'ouvrent aussi
+// par `?niveau=demo/nom`, pour essayer les mécaniques ; ils ne sont pas dans le jeu publié.
 
 import { parseLevel } from '@sokoban/core';
 import type { LevelDef } from '@sokoban/core';
@@ -27,22 +29,32 @@ export function buildLevelSet(m: LevelManifest, files: Record<string, string>): 
   return { main: m.main.map(load), coop: m.coop.map(load) };
 }
 
+/** Clés de import.meta.glob → chemins relatifs à levels/ (« main/001.txt »). */
+function relativeToLevels(raw: Record<string, string>): Record<string, string> {
+  const files: Record<string, string> = {};
+  for (const [key, text] of Object.entries(raw)) files[key.slice(key.lastIndexOf('levels/') + 'levels/'.length)] = text;
+  return files;
+}
+
 let cache: { set: LevelSet; byId: Map<string, LevelDef> } | null = null;
 
 function loaded(): { set: LevelSet; byId: Map<string, LevelDef> } {
   if (!cache) {
-    const raw = import.meta.glob<string>('../../../levels/**/*.txt', {
+    const raw = import.meta.glob<string>(['../../../levels/**/*.txt', '!../../../levels/demo/**'], {
       query: '?raw',
       eager: true,
       import: 'default',
     });
-    const files: Record<string, string> = {};
-    for (const [key, text] of Object.entries(raw)) {
-      files[key.slice(key.lastIndexOf('levels/') + 'levels/'.length)] = text;
-    }
-    const set = buildLevelSet(manifest as LevelManifest, files);
+    const set = buildLevelSet(manifest as LevelManifest, relativeToLevels(raw));
     const byId = new Map<string, LevelDef>();
     for (const l of [...set.main, ...set.coop]) byId.set(l.id, l);
+    if (import.meta.env.DEV) {
+      const demo = import.meta.glob<string>('../../../levels/demo/*.txt', { query: '?raw', eager: true, import: 'default' });
+      for (const [path, text] of Object.entries(relativeToLevels(demo))) {
+        const id = path.replace(/\.txt$/, '');
+        byId.set(id, parseLevel(id, text));
+      }
+    }
     cache = { set, byId };
   }
   return cache;

@@ -1,11 +1,13 @@
 // Partie solo : le moteur @sokoban/core tourne dans le navigateur.
 
-import { createState, emptyInput, receiveInput, step, takeInput, TICK_MS } from '@sokoban/core';
+import { applyUndo, createState, emptyInput, receiveInput, step, takeInput, TICK_MS } from '@sokoban/core';
 import type { Dir, GameEvent, GameState, LevelDef, PowerId } from '@sokoban/core';
 import type { ChangeListener, Session } from './Session';
 
 /** Rattrapage maximal par update (onglet en arrière-plan, gros ralentissement). */
 const MAX_TICKS_PER_UPDATE = 5;
+/** Pas gardés pour le retour arrière. */
+const MAX_HISTORY = 200;
 
 export class LocalSession implements Session {
   readonly localPlayer = 0;
@@ -20,6 +22,8 @@ export class LocalSession implements Session {
   /** Numéro de la dernière entrée (ordre direction / pouvoir). */
   private seq = 0;
   private readonly listeners = new Set<ChangeListener>();
+  /** État avant chaque pas réussi du joueur (marche, poussée, pouvoir), pour le retour arrière. */
+  private history: GameState[] = [];
 
   /**
    * `timeLimitSec` : durée choisie par le joueur, utilisée si le niveau n'impose pas la sienne.
@@ -64,7 +68,12 @@ export class LocalSession implements Session {
 
   private tick(): void {
     const { dir, power } = takeInput(this.input, this.current.players[this.localPlayer]!);
-    const { state, events } = step(this.level, this.current, [dir], [power]);
+    const before = this.current;
+    const { state, events } = step(this.level, before, [dir], [power]);
+    if (events.some((e) => (e.type === 'moved' || e.type === 'powerUsed') && e.player === this.localPlayer)) {
+      this.history.push(before);
+      if (this.history.length > MAX_HISTORY) this.history.shift();
+    }
     this.current = state;
     this.emit(events);
   }
@@ -76,7 +85,22 @@ export class LocalSession implements Session {
     };
   }
 
+  /** Retour arrière : annule le dernier pas si le joueur a un retour arrière (objet ramassé). */
+  undo(): boolean {
+    const before = this.history[this.history.length - 1];
+    if (!before) return false;
+    const next = applyUndo(before, this.current);
+    if (!next) return false;
+    this.history.pop();
+    this.current = next;
+    this.input.dir = null;
+    this.input.power = null;
+    this.emit([]);
+    return true;
+  }
+
   restart(): void {
+    this.history = [];
     this.current = createState(this.level, 1, this.timeLimitSec, this.powers);
     this.accMs = 0;
     // La touche maintenue reste ; ce qui attendait est oublié.

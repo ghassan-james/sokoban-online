@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dpadToDir, mergePads, pressedNow, readPad, stickToDir } from '../src/gamepad';
+import { dpadToDir, mergePads, noButtons, pressedNow, readPad, stickToDir } from '../src/gamepad';
 
 describe('stickToDir', () => {
   it('8 secteurs (y vers le bas)', () => {
@@ -56,21 +56,26 @@ describe('readPad', () => {
     expect(readPad(pad([12], [1, 0])).dir).toBe('up');
     expect(readPad(pad([], [1, 0])).dir).toBe('right');
     expect(readPad(pad([], [0.1, 0])).dir).toBeNull();
-    expect(readPad(pad([0, 9]))).toEqual({ dir: null, a: true, b: false, start: true });
-    expect(readPad({ axes: [], buttons: [] })).toEqual({ dir: null, a: false, b: false, start: false });
+    expect(readPad(pad([0, 9]))).toEqual({ dir: null, ...noButtons(), a: true, start: true });
+    expect(readPad({ axes: [], buttons: [] })).toEqual({ dir: null, ...noButtons() });
+  });
+
+  it('X, Y, LB et RB (pouvoirs et retour arrière)', () => {
+    expect(readPad(pad([2, 3, 4, 5]))).toEqual({ dir: null, ...noButtons(), x: true, y: true, lb: true, rb: true });
   });
 
   it('pressedNow : seulement les boutons qui viennent d’être enfoncés', () => {
-    const up = { a: false, b: false, start: false };
-    expect(pressedNow(up, { a: true, b: false, start: true })).toEqual(['start', 'a']);
-    expect(pressedNow({ a: true, b: false, start: true }, { a: true, b: true, start: true })).toEqual(['b']);
+    const up = noButtons();
+    expect(pressedNow(up, { ...up, a: true, start: true })).toEqual(['start', 'a']);
+    expect(pressedNow({ ...up, a: true, start: true }, { ...up, a: true, b: true, start: true })).toEqual(['b']);
+    expect(pressedNow(up, { ...up, x: true, rb: true, lb: true })).toEqual(['x', 'rb', 'lb']);
   });
 
   it('mergePads : première direction, boutons cumulés', () => {
     const r = mergePads([
-      { dir: null, a: false, b: true, start: false },
-      { dir: 'left', a: true, b: false, start: false },
+      { dir: null, ...noButtons(), b: true, y: true },
+      { dir: 'left', ...noButtons(), a: true },
     ]);
-    expect(r).toEqual({ dir: 'left', a: true, b: true, start: false });
+    expect(r).toEqual({ dir: 'left', ...noButtons(), a: true, b: true, y: true });
   });
 });

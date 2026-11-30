@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { loadSave, recordWin, SAVE_KEY, writeSave } from '../src/save';
+import { loadSave, markPowersSeen, recordWin, SAVE_KEY, writeSave } from '../src/save';
 import type { SaveData } from '../src/save';
 
-const DEFAULTS: SaveData = { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 180 };
+const DEFAULTS: SaveData = { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 180, seenPowers: [] };
 
 function fakeStorage(initial?: string): Storage & { raw: Map<string, string> } {
   const raw = new Map<string, string>();
@@ -58,7 +58,7 @@ describe('save', () => {
 
   it('writeSave puis loadSave font un aller-retour', () => {
     const s = fakeStorage();
-    const data: SaveData = { unlockedMain: 5, completed: ['main/001'], score: 40, timeLimitSec: 240 };
+    const data: SaveData = { unlockedMain: 5, completed: ['main/001'], score: 40, timeLimitSec: 240, seenPowers: ['aimant'] };
     writeSave(data, s);
     expect(loadSave(s)).toEqual(data);
   });
@@ -90,5 +90,19 @@ describe('save', () => {
     const r = recordWin({ ...DEFAULTS, unlockedMain: 140 }, 'main/140', 140);
     expect(r.unlockedMain).toBe(140);
     expect(r.score).toBe(10);
+  });
+
+  it('seenPowers : pouvoirs connus seulement, sans doublon (anciennes sauvegardes : vide)', () => {
+    const s = fakeStorage(JSON.stringify({ ...DEFAULTS, seenPowers: ['aimant', 'aimant', 'x', 3, 'teleport'] }));
+    expect(loadSave(s).seenPowers).toEqual(['aimant', 'teleport']);
+    const old = fakeStorage(JSON.stringify({ unlockedMain: 3, completed: [], score: 0, timeLimitSec: 180 }));
+    expect(loadSave(old).seenPowers).toEqual([]);
+  });
+
+  it('markPowersSeen ajoute sans doublon ni mutation', () => {
+    const once = markPowersSeen(DEFAULTS, ['aimant']);
+    expect(once.seenPowers).toEqual(['aimant']);
+    expect(markPowersSeen(once, ['aimant', 'double']).seenPowers).toEqual(['aimant', 'double']);
+    expect(DEFAULTS.seenPowers).toEqual([]);
   });
 });

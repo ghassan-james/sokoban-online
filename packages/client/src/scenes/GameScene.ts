@@ -7,15 +7,28 @@
 
 import * as Phaser from 'phaser';
 import { AVATAR_PRESETS, DEFAULT_AVATAR, nextLevelId, parsePowers, unlockedPowers } from '@sokoban/core';
-import type { AvatarConfig, ErrorMessage, GameEvent, GameState, LevelMessage, VotesMessage } from '@sokoban/core';
-import { dpadReserve, InputController, type PadButton } from '../input';
+import type {
+  AvatarConfig,
+  DeathCause,
+  ErrorMessage,
+  GameEvent,
+  GameState,
+  LevelMessage,
+  LostReason,
+  PowerId,
+  VotesMessage,
+} from '@sokoban/core';
+import { deathText, lostTitle } from '../gameTexts';
+import { dpadReserve, InputController, type GameAction, type PadButton } from '../input';
+import { POWER_KEYS, POWER_NAMES, powerSlots, powersToAnnounce } from '../powerUi';
+import { ICONS_KEY } from '../render/icons';
 import { computeBoardLayout } from '../layout';
 import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
 import { loadAvatar } from '../avatar/storage';
 import { avatarTexture, ensureAvatarTextures } from '../avatar/textures';
 import { BoardView, defaultPlayerTexture } from '../render/BoardView';
-import { loadSave, recordWin, writeSave } from '../save';
+import { loadSave, markPowersSeen, recordWin, writeSave } from '../save';
 import { endChoices, ignoreOnlineError, keepEndError } from '../session/endChoices';
 import { gateIntent } from '../session/intentGate';
 import { LocalSession } from '../session/LocalSession';
@@ -25,6 +38,7 @@ import type { Session } from '../session/Session';
 import { BACKGROUND_KEY } from '../themes';
 import { createButton, Dialog, FONT } from '../ui/Dialog';
 import { Hud, hudHeight } from '../ui/Hud';
+import { PowerBar } from '../ui/PowerBar';
 import type { LobbySceneData } from './LobbyScene';
 
 export interface GameSceneData {
@@ -37,6 +51,11 @@ type DialogKind = 'pause' | 'end' | 'menu';
 
 const SPECTATOR_TEXT = 'Spectateur — tu rejoindras au prochain redémarrage';
 const DANGER = '#ff7b7b';
+/** Solo : l'écran de mort attend la fin de l'animation, puis le niveau repart tout seul. */
+const DEATH_SCREEN_DELAY_MS = 750;
+const DEATH_RESTART_MS = 2600;
+/** Durée du message « Nouveau pouvoir ». */
+const UNLOCK_MS = 4500;
 
 export class GameScene extends Phaser.Scene {
   private levelId = '';
@@ -68,6 +87,11 @@ export class GameScene extends Phaser.Scene {
   private noticeText: Phaser.GameObjects.Text | null = null;
   private votesText: Phaser.GameObjects.Text | null = null;
   private noticeTimer: Phaser.Time.TimerEvent | null = null;
+  private powerBar: PowerBar | null = null;
+  /** Solo : écran de mort et redémarrage automatique en attente. */
+  private deathTimers: Phaser.Time.TimerEvent[] = [];
+  /** Message « Nouveau pouvoir » affiché. */
+  private unlockBanner: Phaser.GameObjects.Container | null = null;
 
   constructor() {
     super('game');
@@ -87,6 +111,9 @@ export class GameScene extends Phaser.Scene {
     this.noticeTimer = null;
     this.noticeText = null;
     this.votesText = null;
+    this.powerBar = null;
+    this.deathTimers = [];
+    this.unlockBanner = null;
     const online = data.online;
     if (online) {
       const { link, level } = online;
@@ -138,7 +165,10 @@ export class GameScene extends Phaser.Scene {
             (dir) => this.session.setIntent(dir),
           ),
           (button) => this.onPadButton(button),
+          (action) => this.onAction(action),
         );
+    if (!this.spectator) this.powerBar = new PowerBar(this, this.controls?.touch ?? false, (action) => this.onAction(action));
+    this.updatePowerBar(this.session.state, false);
 
     this.unsubscribe = this.session.onChange((state, events) => this.handleChange(state, events));
     this.input.keyboard?.on('keydown-R', this.quickRestart, this);
@@ -155,6 +185,100 @@ export class GameScene extends Phaser.Scene {
     if (this.online) this.setupOnline();
     this.relayout();
     this.hud.update(this.session.serverState);
+    this.announcePowers();
+  }
+
+  /** Barre des pouvoirs : charges du joueur local, retours arrière en solo. */
+  private updatePowerBar(state: GameState, relayout = true): void {
+    const bar = this.powerBar;
+    if (!bar) return;
+    const before = bar.topReserve;
+    bar.update(powerSlots(state, this.session.localPlayer), this.online ? null : (state.players[0]?.undos ?? 0));
+    if (relayout && bar.topReserve !== before) this.relayout();
+  }
+
+  /** Pouvoir (1, 2, 3, X, Y, RB, bouton rond) ou retour arrière (U, LB) : seulement en jeu. */
+  private onAction(action: GameAction): void {
+    if (this.dialogKind !== null || this.spectator) return;
+    const state = this.session.state;
+    if (state.status !== 'playing') return;
+    if (action === 'undo') {
+      if (!this.session.undo()) this.powerBar?.refuse('undo');
+      return;
+    }
+    const slot = powerSlots(state, this.session.localPlayer).find((s) => s.power === action);
+    if (!slot) return;
+    if (!slot.enabled) return this.powerBar?.refuse(action);
+    this.session.usePower(action);
+  }
+
+  /** « Nouveau pouvoir : … ! » au premier niveau où un pouvoir débloqué a des charges. */
+  private announcePowers(): void {
+    if (this.spectator) return;
+    const save = loadSave();
+    const fresh = powersToAnnounce(save.seenPowers, this.session.state, this.session.localPlayer);
+    if (fresh.length === 0) return;
+    writeSave(markPowersSeen(save, fresh));
+    this.showUnlock(fresh);
+  }
+
+  private showUnlock(powers: readonly PowerId[]): void {
+    const { width, height } = this.scale;
+    const small = width < 600;
+    const touch = this.controls?.touch ?? false;
+    const lines = powers.map((p) => `Nouveau pouvoir : ${POWER_NAMES[p]} !`);
+    const hint = touch
+      ? 'Appuie sur son bouton rond : il agit dans la direction où tu regardes.'
+      : `Touche ${powers.map((p) => POWER_KEYS[p]).join(', ')} (manette : X, Y, RB) : il agit dans la direction où tu regardes.`;
+    const title = this.add
+      .text(0, 0, lines.join('\n'), {
+        fontFamily: FONT,
+        fontStyle: 'bold',
+        fontSize: small ? '20px' : '28px',
+        color: '#ffd15c',
+        align: 'center',
+        stroke: '#06101c',
+        strokeThickness: 4,
+      })
+      .setOrigin(0.5, 0);
+    const sub = this.add
+      .text(0, 0, hint, {
+        fontFamily: FONT,
+        fontSize: small ? '14px' : '17px',
+        color: '#ffffff',
+        align: 'center',
+        wordWrap: { width: Math.min(560, width - 64) },
+      })
+      .setOrigin(0.5, 0);
+    const iconSize = small ? 44 : 64;
+    const icons = powers.map((p, i) =>
+      this.add
+        .image((i - (powers.length - 1) / 2) * (iconSize + 12), 0, ICONS_KEY, p)
+        .setDisplaySize(iconSize, iconSize)
+        .setOrigin(0.5, 0),
+    );
+    const pad = 18;
+    title.setY(iconSize + 10);
+    sub.setY(title.y + title.height + 8);
+    const w = Math.min(width - 24, Math.max(title.width, sub.width) + pad * 2);
+    const h = sub.y + sub.height + pad;
+    const bg = this.add.rectangle(0, -pad, w, h + pad, 0x06101c, 0.88).setOrigin(0.5, 0).setStrokeStyle(2, 0xffd15c, 0.8);
+    const banner = this.add
+      .container(width / 2, Math.max(hudHeight(width) + 24, height * 0.28), [bg, ...icons, title, sub])
+      .setDepth(70)
+      .setAlpha(0);
+    this.unlockBanner = banner;
+    this.tweens.chain({
+      targets: banner,
+      tweens: [
+        { alpha: 1, y: banner.y - 10, duration: 300, ease: 'Quad.easeOut' },
+        { alpha: 0, duration: 500, delay: UNLOCK_MS, ease: 'Quad.easeIn' },
+      ],
+      onComplete: () => {
+        banner.destroy();
+        if (this.unlockBanner === banner) this.unlockBanner = null;
+      },
+    });
   }
 
   /** Horloge du rendu : celle de la session en ligne (othersView, prédiction), sinon performance.now(). */
@@ -177,11 +301,31 @@ export class GameScene extends Phaser.Scene {
     this.board.sync(state, state.tick > 0 && !this.firstSync, events, this.now());
     this.firstSync = false;
     this.hud.update(this.session.serverState);
+    this.updatePowerBar(state);
+    let cause: DeathCause | null = null;
+    for (const e of events) {
+      if (e.type === 'died') {
+        if (e.player === this.session.localPlayer) cause = e.cause;
+        if (this.online) this.announceDeath(e.player, e.cause);
+      } else if (e.type === 'revived' && this.online && e.player === this.session.localPlayer) {
+        this.setNotice('Un cœur t’a ramené !', '#8ce99a', 3000);
+      }
+    }
     for (const e of events) {
       if (e.type === 'won') this.onWon();
       // « Pas assez de joueurs » : le serveur annonce le redémarrage (message notEnoughPlayers).
-      else if (e.type === 'lost' && e.reason !== 'notEnoughPlayers') this.onLost();
+      else if (e.type === 'lost' && e.reason !== 'notEnoughPlayers') this.onLost(e.reason, cause);
     }
+  }
+
+  /** En ligne : bandeau quand un joueur meurt (le joueur local devient un fantôme). */
+  private announceDeath(player: number, cause: DeathCause): void {
+    if (player === this.session.localPlayer) {
+      this.setNotice(`${deathText(cause)} — tu es un fantôme`, DANGER, 4000);
+      return;
+    }
+    const name = this.online?.names[player] ?? `Joueur ${player + 1}`;
+    this.setNotice(deathText(cause, name), DANGER, 3000);
   }
 
   // --- En ligne -------------------------------------------------------------------
@@ -374,12 +518,14 @@ export class GameScene extends Phaser.Scene {
       else boardW -= dpadReserve(width, height);
     }
     const { level } = this.session;
-    this.board.layout(computeBoardLayout(boardW, boardH, level.width, level.height, hudH));
+    const barH = this.powerBar?.topReserve ?? 0;
+    this.board.layout(computeBoardLayout(boardW, boardH, level.width, level.height, hudH + barH));
     this.hud.layout(width);
     this.controls?.layout(width, height);
+    this.powerBar?.layout(width, height, hudH, this.controls?.touch ? dpadReserve(width, height) : 0);
     const small = width < 600;
-    this.noticeText?.setPosition(width / 2, hudH + 10).setFontSize(small ? 15 : 18);
-    this.votesText?.setPosition(width / 2, hudH + (small ? 46 : 54)).setFontSize(small ? 15 : 18);
+    this.noticeText?.setPosition(width / 2, hudH + barH + 10).setFontSize(small ? 15 : 18);
+    this.votesText?.setPosition(width / 2, hudH + barH + (small ? 46 : 54)).setFontSize(small ? 15 : 18);
 
     this.pauseButton?.destroy();
     const size = width < 600 ? 44 : 48;
@@ -475,24 +621,42 @@ export class GameScene extends Phaser.Scene {
     );
   }
 
-  private onLost(): void {
+  private onLost(reason: LostReason, cause: DeathCause | null): void {
     if (this.online) {
       this.ended = 'lost';
       this.votesText?.setVisible(false);
       this.showEndDialog();
       return;
     }
-    this.showDialog(
-      'end',
-      new Dialog(this, {
-        title: 'Temps écoulé',
-        titleColor: '#ff5c5c',
-        buttons: [
-          { label: 'Recommencer', onClick: () => this.restart() },
-          { label: 'Menu', onClick: () => this.scene.start('menu') },
-        ],
+    const show = (): void =>
+      this.showDialog(
+        'end',
+        new Dialog(this, {
+          title: lostTitle(reason, cause),
+          titleColor: '#ff5c5c',
+          ...(reason === 'death' ? { message: 'On recommence…' } : {}),
+          buttons: [
+            { label: 'Recommencer', onClick: () => this.restart() },
+            { label: 'Menu', onClick: () => this.scene.start('menu') },
+          ],
+        }),
+      );
+    if (reason !== 'death') return show();
+    // Mort en solo : on voit l'animation, puis l'écran, puis le niveau repart tout seul.
+    this.clearDeathTimers();
+    this.deathTimers.push(
+      this.time.delayedCall(DEATH_SCREEN_DELAY_MS, () => {
+        if (this.dialogKind === null && this.session.state.status === 'lost') show();
+      }),
+      this.time.delayedCall(DEATH_SCREEN_DELAY_MS + DEATH_RESTART_MS, () => {
+        if (this.dialogKind === 'end' && this.session.state.status === 'lost') this.restart();
       }),
     );
+  }
+
+  private clearDeathTimers(): void {
+    for (const t of this.deathTimers) t.remove();
+    this.deathTimers = [];
   }
 
   /** Raccourci R : seulement en cours de partie (sans boîte de dialogue ouverte). */
@@ -501,6 +665,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private restart(): void {
+    this.clearDeathTimers();
     this.closeDialog();
     // En ligne, recommencer est un vote ; un spectateur ne vote pas.
     if (this.online && (this.spectator || this.ended)) return;
@@ -508,6 +673,11 @@ export class GameScene extends Phaser.Scene {
   }
 
   private cleanup(): void {
+    this.clearDeathTimers();
+    this.unlockBanner?.destroy();
+    this.unlockBanner = null;
+    this.powerBar?.destroy();
+    this.powerBar = null;
     for (const off of this.onlineOffs) off();
     this.onlineOffs = [];
     this.noticeTimer?.remove();

@@ -1,0 +1,12 @@
+name: Démo volcan
+world: volcan
+time: 300
+powers: aimant=2 double=2
+---
+###########
+#@  ~~~   #
+# R  $  r #
+#  $$   . #
+# V   ~ v #
+#       . #
+###########

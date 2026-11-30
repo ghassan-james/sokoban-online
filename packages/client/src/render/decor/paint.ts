@@ -4,11 +4,13 @@
 // Les détails sont posés sur une grille de « pixels d'art » (1/16 de case) pour rester
 // cohérents avec les sprites en pixel art.
 
-import type { LevelDef } from '@sokoban/core';
+import type { BoxColor, LevelDef, Terrain } from '@sokoban/core';
+import { BOX_COLOR_HEX } from '../icons';
 import { hash2, isWallAt, outsideCells, wallShape } from './autotile';
 import type { WallShape } from './autotile';
 import { decorPalette } from './palettes';
 import type { DecorPalette, DetailKind } from './palettes';
+import { paintTerrain } from './terrain';
 
 /** Hauteur de la face avant d'un mur, en cases. */
 export const WALL_FRONT = 0.3;
@@ -53,7 +55,17 @@ interface WallCell {
   shape: WallShape;
 }
 
-export function paintDecor(ctx: Ctx, level: LevelDef, cell: number, pad: number): void {
+/**
+ * Dessine le décor. `cells` : cases dont le terrain a changé pendant la partie
+ * (`GameState.cells` : lave bouchée, fissure devenue trou…).
+ */
+export function paintDecor(
+  ctx: Ctx,
+  level: LevelDef,
+  cell: number,
+  pad: number,
+  cells: Readonly<Record<number, Terrain>> = {},
+): void {
   const pal = decorPalette(level.world);
   const { w: W, h: H } = decorSize(level, cell, pad);
   const c = cell;
@@ -124,12 +136,19 @@ export function paintDecor(ctx: Ctx, level: LevelDef, cell: number, pad: number)
   }
   ctx.restore();
 
-  // 3. Objectifs (sous l'ombre des murs).
+  // 3. Objectifs et terrains spéciaux (sous l'ombre des murs).
   for (let cy = 0; cy < level.height; cy++) {
     for (let cx = 0; cx < level.width; cx++) {
-      if (level.terrain[cy * level.width + cx] === 'goal') goal(ctx, pal, pad + (cx + 0.5) * c, pad + (cy + 0.5) * c, c);
+      const i = cy * level.width + cx;
+      if (level.terrain[i] === 'goal') goal(ctx, pal, pad + (cx + 0.5) * c, pad + (cy + 0.5) * c, c, level.goalColors[i]);
     }
   }
+  paintTerrain(
+    ctx,
+    { width: level.width, height: level.height, at: (x, y) => cells[y * level.width + x] ?? level.terrain[y * level.width + x]! },
+    pad,
+    c,
+  );
 
   if (walls.length > 0) paintWalls(ctx, pal, walls, c, a);
 
@@ -278,11 +297,16 @@ function diamond(ctx: Ctx, x: number, y: number, hw: number, h: number): void {
   ctx.fill();
 }
 
-/** Objectif : halo doux, anneau cerné et losange au centre (lisible sur tous les sols). */
-function goal(ctx: Ctx, pal: DecorPalette, x: number, y: number, c: number): void {
+/**
+ * Objectif : halo doux, anneau cerné et losange au centre (lisible sur tous les sols).
+ * Objectif de couleur : aux couleurs de sa caisse, losange plus grand.
+ */
+function goal(ctx: Ctx, pal: DecorPalette, x: number, y: number, c: number, color?: BoxColor): void {
+  const tint = color ? BOX_COLOR_HEX[color] : null;
+  const look = tint ? { main: tint.main, outline: tint.dark, glow: tint.light } : pal.goal;
   const g = ctx.createRadialGradient(x, y, 0, x, y, c * 0.48);
-  g.addColorStop(0, rgba(pal.goal.glow, 0.55));
-  g.addColorStop(1, rgba(pal.goal.glow, 0));
+  g.addColorStop(0, rgba(look.glow, 0.55));
+  g.addColorStop(1, rgba(look.glow, 0));
   ctx.fillStyle = g;
   ctx.fillRect(x - c / 2, y - c / 2, c, c);
   const ring = (width: number, color: string): void => {
@@ -292,9 +316,9 @@ function goal(ctx: Ctx, pal: DecorPalette, x: number, y: number, c: number): voi
     ctx.strokeStyle = color;
     ctx.stroke();
   };
-  ring(c * 0.14, pal.goal.outline);
-  ring(c * 0.075, pal.goal.main);
-  const d = c * 0.11;
+  ring(c * 0.14, look.outline);
+  ring(c * 0.075, look.main);
+  const d = c * (tint ? 0.16 : 0.11);
   ctx.beginPath();
   ctx.moveTo(x, y - d);
   ctx.lineTo(x + d, y);
@@ -302,8 +326,8 @@ function goal(ctx: Ctx, pal: DecorPalette, x: number, y: number, c: number): voi
   ctx.lineTo(x - d, y);
   ctx.closePath();
   ctx.lineWidth = c * 0.04;
-  ctx.strokeStyle = pal.goal.outline;
-  ctx.fillStyle = pal.goal.main;
+  ctx.strokeStyle = look.outline;
+  ctx.fillStyle = look.main;
   ctx.fill();
   ctx.stroke();
 }

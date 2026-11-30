@@ -46,8 +46,8 @@
 - [x] `IntentMessage` gagne `power?: PowerId | null`. Le serveur valide et transmet les pouvoirs débloqués par l'hôte. La prédiction rejoue aussi les pouvoirs. Gestion de la mort et du redémarrage automatique. Tests.
 
 ### Task 5 : Client
-- [ ] Rendu de tous les nouveaux éléments, dans le style du décor actuel (`render/decor/`) et du pixel art des persos : objets, portes, trappes, piques, lave, glace, fissures, tapis, tourelles, tirs, caisses de couleur, fantômes (persos transparents), animation de mort.
-- [ ] HUD des pouvoirs (icône + charges), touches, manette, boutons tactiles ; message de déblocage (« Nouveau pouvoir : gant aimant ! ») ; retour arrière en solo ; écrans de défaite adaptés.
+- [x] Rendu de tous les nouveaux éléments, dans le style du décor actuel (`render/decor/`) et du pixel art des persos : objets, portes, trappes, piques, lave, glace, fissures, tapis, tourelles, tirs, caisses de couleur, fantômes (persos transparents), animation de mort.
+- [x] HUD des pouvoirs (icône + charges), touches, manette, boutons tactiles ; message de déblocage (« Nouveau pouvoir : gant aimant ! ») ; retour arrière en solo ; écrans de défaite adaptés.
 
 ### Task 6 : Niveaux
 - [ ] Un petit solveur solo (BFS, limite de temps) dans `tools/` pour vérifier qu'un niveau est solvable.

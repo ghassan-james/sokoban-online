@@ -3,6 +3,7 @@ import {
   boxBounce,
   combineDirs,
   CORRECTION_MS,
+  forcedMoveMs,
   glideAt,
   idlePose,
   moveDurationMs,
@@ -192,5 +193,22 @@ describe('Track avec délai', () => {
     expect(t.position(100).x).toBe(0);
     expect(t.position(200).x).toBeGreaterThan(0);
     expect(t.position(100 + 200 + STOP_MS).x).toBe(1);
+  });
+});
+
+describe('déplacements forcés et sauts', () => {
+  it('forcedMoveMs : glace 2 ticks, tapis 4 ticks', () => {
+    expect(forcedMoveMs('ice')).toBe(100);
+    expect(forcedMoveMs('conveyor')).toBe(200);
+  });
+
+  it('far : un saut de plusieurs cases garde toute sa durée (téléporteur)', () => {
+    const t = new Track(0, 0);
+    t.moveTo(4, 0, 300, 0, { far: true });
+    expect(t.position(150).x).toBeGreaterThan(1);
+    expect(t.position(150).x).toBeLessThan(3);
+    const short = new Track(0, 0);
+    short.moveTo(4, 0, 300, 0);
+    expect(short.position(CORRECTION_MS + STOP_MS).x).toBe(4); // recalage rapide par défaut
   });
 });

@@ -4,6 +4,7 @@ import { getLevelSet } from '../src/levels';
 import { hash2, isWallAt, outsideCells, wallShape } from '../src/render/decor/autotile';
 import { decorSize, paintDecor } from '../src/render/decor/paint';
 import { decorPalette } from '../src/render/decor/palettes';
+import { OVERLAY_FRAMES, overlayOrigin, overlaySheetSize, paintOverlaySheet } from '../src/render/decor/overlays';
 
 const make = (rows: string[], world = 'classique') =>
   parseLevel('test/decor', ['name: D', `world: ${world}`, '---', ...rows].join('\n'));
@@ -126,8 +127,36 @@ describe('paintDecor', () => {
     }
   });
 
+  it('dessine tous les terrains spéciaux, aussi avec des cases changées', () => {
+    const l = make(['##########', '#@~~_:!?o#', '#|=%^><,&#', '#$R.r$$..#', '##########']);
+    const { ctx, fills } = fakeContext();
+    paintDecor(ctx, l, 32, 10, { 12: 'floor', 23: 'hole' });
+    expect(fills()).toBeGreaterThan(50);
+  });
+
   it('decorSize : plateau plus cadre des deux côtés', () => {
     const l = make(['#####', '#@$.#', '#####']);
     expect(decorSize(l, 10, 5)).toEqual({ w: 60, h: 40 });
+  });
+});
+
+describe('planche des images animées', () => {
+  it('contient une image pour chaque état animé', () => {
+    for (const n of ['trapOpen', 'trapWarn', 'spikesOut', 'spikesWarn', 'doorClosed', 'buttonLit', 'turret', 'turretCharge', 'lava0', 'conveyor7']) {
+      expect(OVERLAY_FRAMES).toContain(n);
+    }
+  });
+
+  it('les images tiennent dans la planche et se dessinent sans erreur', () => {
+    const c = 40;
+    const size = overlaySheetSize(c);
+    OVERLAY_FRAMES.forEach((_, i) => {
+      const o = overlayOrigin(i, c);
+      expect(o.x + c).toBeLessThanOrEqual(size.w);
+      expect(o.y + 1.5 * c).toBeLessThanOrEqual(size.h);
+    });
+    const { ctx, fills } = fakeContext();
+    paintOverlaySheet(ctx, c);
+    expect(fills()).toBeGreaterThan(OVERLAY_FRAMES.length);
   });
 });

@@ -1,10 +1,13 @@
 // Entrées du joueur : flèches et ZQSD au clavier, joystick tactile à 8 directions, manette.
 // Au clavier, toutes les touches orthogonales enfoncées se combinent (deux touches voisines
 // donnent une diagonale, voir combineDirs). La manette est lue à chaque image (update).
+// Actions : pouvoirs (1, 2, 3 ; manette X, Y, RB) et retour arrière (U ou Retour arrière ;
+// manette LB). Les boutons tactiles des pouvoirs sont dans ui/PowerBar.ts.
 
 import * as Phaser from 'phaser';
-import type { Dir, OrthoDir } from '@sokoban/core';
-import { mergePads, pressedNow, readPad, stickToDir, type PadButtons, type PadLike } from './gamepad';
+import type { Dir, OrthoDir, PowerId } from '@sokoban/core';
+import { mergePads, noButtons, pressedNow, readPad, stickToDir, type PadButtons, type PadLike } from './gamepad';
+import { powerForKey } from './powerUi';
 import { combineDirs } from './render/motion';
 import { FONT } from './ui/Dialog';
 
@@ -37,7 +40,13 @@ const JOYSTICK_GRAB = 1.15;
 const TOAST_MS = 2200;
 
 /** Bouton de manette transmis à la scène (Start = pause, A = valider, B = retour). */
-export type PadButton = keyof PadButtons;
+export type PadButton = 'start' | 'a' | 'b';
+
+/** Action ponctuelle du joueur : un pouvoir, ou le retour arrière. */
+export type GameAction = PowerId | 'undo';
+
+/** Boutons de manette des actions. */
+const PAD_ACTIONS: Partial<Record<keyof PadButtons, GameAction>> = { x: 'aimant', y: 'double', rb: 'teleport', lb: 'undo' };
 
 /** Place réservée au joystick tactile (côté de son carré englobant, marges comprises). */
 export function dpadReserve(viewW: number, viewH: number): number {
@@ -74,6 +83,7 @@ export class InputController {
     private readonly scene: Phaser.Scene,
     private readonly onIntent: (dir: Dir | null) => void,
     private readonly onPadButton: (button: PadButton) => void = () => {},
+    private readonly onAction: (action: GameAction) => void = () => {},
   ) {
     this.keyboard = scene.input.keyboard;
     this.keyboard?.on('keydown', this.handleKeyDown, this);
@@ -89,6 +99,15 @@ export class InputController {
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!e.repeat) {
+      const action: GameAction | null =
+        powerForKey(e) ?? (e.key === 'Backspace' || e.key.toLowerCase() === 'u' ? 'undo' : null);
+      if (action) {
+        if (e.key === 'Backspace') e.preventDefault();
+        this.onAction(action);
+        return;
+      }
+    }
     const dir = this.keyDir(e);
     if (!dir) return;
     const i = this.pressed.indexOf(dir);
@@ -138,12 +157,17 @@ export class InputController {
     const reading = mergePads(pads.filter((p): p is PadLike => !!p).map(readPad));
     // Première lecture : un bouton déjà tenu (celui qui a lancé la partie) ne compte pas.
     const fired = this.padPrev ? pressedNow(this.padPrev, reading) : [];
-    this.padPrev = { a: reading.a, b: reading.b, start: reading.start };
-    if (reading.dir !== this.padDir) {
-      this.padDir = reading.dir;
+    const { dir, ...buttons } = reading;
+    this.padPrev = { ...noButtons(), ...buttons };
+    if (dir !== this.padDir) {
+      this.padDir = dir;
       this.emit();
     }
-    for (const b of fired) this.onPadButton(b);
+    for (const b of fired) {
+      const action = PAD_ACTIONS[b];
+      if (action) this.onAction(action);
+      else if (b === 'start' || b === 'a' || b === 'b') this.onPadButton(b);
+    }
   }
 
   private readonly onGamepadConnected = (): void => {
