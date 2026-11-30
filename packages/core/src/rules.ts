@@ -257,6 +257,7 @@ export function step(
   // --- 4 bis. Pouvoirs : un joueur seul, dans la direction où il regarde ---
   // Toutes les cases d'arrivée sont vérifiées sur l'instantané du début du tick ;
   // les conflits avec les autres chaînes sont ensuite traités comme pour les pas.
+  const isHeavy = (boxId: number): boolean => effectiveWeight(boxes[boxId]!, state.playerCount) > 1;
   for (const p of players) {
     const power = actorPower[p.id];
     if (!power) continue;
@@ -268,7 +269,8 @@ export function step(
     const box1 = boxAt.get(cellKey(p.x + dx, p.y + dy));
     if (power === 'aimant') {
       // Caisse devant, case libre derrière : le joueur recule, la caisse prend sa place.
-      if (box1 === undefined || !isFree(p.x - dx, p.y - dy)) continue;
+      // Une caisse lourde active (poids effectif > 1) ne se tire pas.
+      if (box1 === undefined || isHeavy(box1) || !isFree(p.x - dx, p.y - dy)) continue;
       chain.moves.push({ kind: 'player', id: p.id, toX: p.x - dx, toY: p.y - dy });
       chain.moves.push({ kind: 'box', id: box1, toX: p.x, toY: p.y });
     } else if (power === 'double') {
@@ -287,7 +289,8 @@ export function step(
         y += dy;
       }
       const target = boxAt.get(cellKey(x, y));
-      if (target === undefined) continue;
+      // Une caisse lourde active arrête la vue mais ne s'échange pas.
+      if (target === undefined || isHeavy(target)) continue;
       chain.moves.push({ kind: 'player', id: p.id, toX: x, toY: y });
       chain.moves.push({ kind: 'box', id: target, toX: p.x, toY: p.y });
     }

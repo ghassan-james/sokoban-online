@@ -236,6 +236,50 @@ describe('pouvoirs : règles communes', () => {
   });
 });
 
+describe('pouvoirs : caisses lourdes', () => {
+  /** Joueur 1 face à droite, joueur 2 garé dans un coin ; 1 charge de chaque. */
+  const duo = (grid: string) => {
+    const l = lvl(grid);
+    const s = facing(withCharges(createState(l, 2, 60, ALL), { aimant: 1, teleport: 1 }), 'right', [0]);
+    return { l, s };
+  };
+  const unchanged = (r: ReturnType<typeof step>, s: GameState) => {
+    expect(pos(r.state, 0)).toEqual(pos(s, 0));
+    expect(r.state.boxes).toEqual(s.boxes);
+    expect(r.state.players[0]!.charges).toEqual(s.players[0]!.charges);
+    expect(r.state.players[0]!.cooldown).toBe(0);
+    expect(r.events).toEqual([{ type: 'blocked', player: 0 }]);
+  };
+
+  it('le gant aimant ne tire pas une caisse lourde active', () => {
+    const { l, s } = duo('#######\n# @A .#\n#2    #\n#######');
+    unchanged(step(l, s, [null, null], ['aimant', null]), s);
+  });
+
+  it('le téléporteur ne s’échange pas avec une caisse lourde active, qui arrête la vue', () => {
+    const { l, s } = duo('#########\n#@ A $..#\n#2      #\n#########');
+    unchanged(step(l, s, [null, null], ['teleport', null]), s);
+  });
+
+  it('une caisse lourde trop lourde pour l’équipe se comporte comme une normale', () => {
+    // Poids 3 avec 2 joueurs : poids effectif 1.
+    const { l, s } = duo('#######\n# @B .#\n#2    #\n#######');
+    const r = step(l, s, [null, null], ['aimant', null]);
+    expect(pos(r.state, 0)).toEqual({ x: 1, y: 1 });
+    expect(boxPos(r.state, 0)).toEqual({ x: 2, y: 1 });
+    const t = duo('########\n#@  B .#\n#2     #\n########');
+    const rt = step(t.l, t.s, [null, null], ['teleport', null]);
+    expect(pos(rt.state, 0)).toEqual({ x: 4, y: 1 });
+    expect(boxPos(rt.state, 0)).toEqual({ x: 1, y: 1 });
+  });
+
+  it('en solo, toute caisse lourde est normale pour les pouvoirs', () => {
+    const { l, s } = solo('#######\n# @A .#\n#######');
+    const r = step(l, s, [null], ['aimant']);
+    expect(boxPos(r.state, 0)).toEqual({ x: 2, y: 1 });
+  });
+});
+
 describe('pouvoirs : coop', () => {
   it('chaque joueur a ses propres charges', () => {
     const l = lvl('########\n# @$2$.#\n# .    #\n########');
