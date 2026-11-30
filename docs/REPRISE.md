@@ -73,7 +73,7 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
   - un joueur qui suit un coéquipier en file et change de direction se tourne d'abord ;
   - le menu principal ne se pilote pas à la manette ;
   - les cheveux longs de dos forment un gros bloc, et les pas de profil ont de petits défauts entre les jambes (invisibles à la taille du jeu) ;
-  - sous Windows, le serveur local tourne à environ 62 ms par tick, et la prédiction saute parfois de 2 cases.
+  - sous Windows, le serveur local tournait à environ 62 ms par tick (la prédiction sautait parfois de 2 cases) : corrigé le 30/11 sur `feat/fluidite` (`tickClock.ts`).
 
 ## Chantier en cours : étape 3, mécaniques (branche `feat/pouvoirs`)
 
@@ -88,6 +88,30 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
   - Reste à essayer sur un vrai téléphone (glisser au doigt, fluidité). Sur un écran très petit (431×342), le panneau de réglages déborde sur le bouton pause.
   - Décisions prises seules : une seule page pour tout ; une taille commune à toutes les commandes (coût moyen s'il en faut une par commande) ; le fond du menu suit le dernier monde joué.
 - En attendant, les niveaux réels n'ont pas d'obstacles. Les pouvoirs arrivent avec les charges par défaut (gant aimant ×2 dès le niveau 21, etc.). Les niveaux de démo sont dans `levels/demo/` (en développement seulement).
+
+## Chantier : fluidité et optimisation (branche `feat/fluidite`, 30/11)
+
+- Demandé par Ghassan : « optimisation au max, fluidité des mouvements, bugs de poussée ». 12 commits sur a901a61. Rapport complet : `.superpowers/sdd/fluidite/report.md`.
+- Corrigé (avec tests, dont `client/test/fluidity.test.ts` qui simule l'affichage à 30, 60, 120 et 144 Hz) :
+  - vitesse de glisse irrégulière ;
+  - caisse partant avant le contact ;
+  - autres joueurs saccadés en coop ;
+  - serveur à 62 ms par tick sous Windows ;
+  - pic de vitesse sur glace et tapis ;
+  - coin coupé dans les virages ;
+  - états reçus en rafale.
+- Optimisé :
+  - `board.update` passe d'environ 150 µs à 5 µs par image ;
+  - un message `tick` de 30 octets remplace l'état complet quand rien ne bouge ;
+  - Phaser est dans un fichier à part, mis en cache.
+- **Le client et le serveur doivent être mis en ligne ensemble** (nouveau message `tick`).
+- Aucune durée ni règle du moteur n'a changé.
+- Décisions prises seules :
+  - la caisse suit son pousseur affiché ;
+  - `EXTEND_SHARE = 0,5` pour la glace ;
+  - pas de qualité adaptative ;
+  - pas de « fenêtre d'accord » pour les diagonales au clavier : si ↑ puis → arrivent à des ticks différents, on fait d'abord un pas vers le haut. C'est à décider avec Ghassan.
+- Pas vérifié : vrai téléphone, vraie manette, coop à deux onglets, serveur Render.
 
 ## File de tâches autonomes
 
