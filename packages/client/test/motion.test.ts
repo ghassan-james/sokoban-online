@@ -253,3 +253,38 @@ describe('Track : déplacement forcé et reprise', () => {
     expect(t.position(100).x).toBeCloseTo(0.25);
   });
 });
+
+describe('Track : virage sans couper le coin', () => {
+  it('marche à droite puis vers le bas : passe par la case du pas précédent', () => {
+    const t = new Track(0, 0);
+    t.moveTo(1, 0, 150, 0);
+    t.moveTo(2, 0, 150, 150); // marche continue : léger retard
+    expect(t.position(300).x).toBeLessThan(2);
+    t.moveTo(2, 1, 150, 300); // virage
+    let leftRow = false;
+    for (let now = 300; now <= 600; now += 5) {
+      const p = t.position(now);
+      // Tant qu'il n'a pas atteint x = 2, il reste sur la ligne y = 0 ; ensuite il descend en x = 2.
+      if (p.y > 1e-9) {
+        expect(p.x).toBeCloseTo(2, 9);
+        leftRow = true;
+      }
+    }
+    expect(leftRow).toBe(true);
+    expect(t.position(600)).toMatchObject({ x: 2, y: 1 });
+  });
+
+  it('demi-tour ou ligne droite : pas de coin', () => {
+    const t = new Track(0, 0);
+    t.moveTo(1, 0, 150, 0);
+    t.moveTo(2, 0, 150, 150);
+    t.moveTo(3, 0, 150, 300);
+    expect(t.position(310).y).toBe(0);
+    const u = new Track(0, 0);
+    u.moveTo(1, 0, 150, 0);
+    u.moveTo(0, 0, 150, 100); // demi-tour : tout droit vers l'arrière
+    const p = u.position(150);
+    expect(p.y).toBe(0);
+    expect(p.x).toBeLessThan(u.position(100).x);
+  });
+});

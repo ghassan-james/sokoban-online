@@ -46,7 +46,10 @@ export const STEP_BACK_DEFER_MS = 70;
  */
 export const EXTEND_SHARE = 0.5;
 
-/** Une glisse en ligne droite, en cases. */
+/** Reste d'un pas (en cases) en dessous duquel un virage passe par le coin (au-delà : recalage). */
+const MAX_CORNER_REST = 0.5;
+
+/** Une glisse en ligne droite (ou en L par un coin), en cases. */
 export interface Glide {
   fromX: number;
   fromY: number;
@@ -54,6 +57,12 @@ export interface Glide {
   toY: number;
   start: number;
   duration: number;
+  /**
+   * Coin par lequel passer (case d'arrivée du pas précédent, pas encore atteinte quand on tourne) :
+   * la glisse suit les deux côtés au lieu de couper le coin en diagonale.
+   */
+  viaX?: number;
+  viaY?: number;
 }
 
 /**
@@ -64,9 +73,14 @@ export interface Glide {
  * constante et le sprite garde ce léger retard.
  */
 export function glideAt(g: Glide, now: number): { x: number; y: number; moving: boolean } {
-  const dx = g.toX - g.fromX;
-  const dy = g.toY - g.fromY;
-  const length = Math.hypot(dx, dy);
+  const hasVia = g.viaX !== undefined && g.viaY !== undefined;
+  const vx = hasVia ? g.viaX! : g.fromX;
+  const vy = hasVia ? g.viaY! : g.fromY;
+  const first = Math.hypot(vx - g.fromX, vy - g.fromY);
+  const dx = g.toX - vx;
+  const dy = g.toY - vy;
+  const second = Math.hypot(dx, dy);
+  const length = first + second;
   const elapsed = Math.max(0, now - g.start);
   if (length === 0 || g.duration <= 0) return { x: g.toX, y: g.toY, moving: false };
   // Réserve R telle que la vitesse linéaire (L - R) / duration égale la vitesse initiale de la
@@ -80,8 +94,13 @@ export function glideAt(g: Glide, now: number): { x: number; y: number; moving: 
     const k = Math.min(1, (elapsed - g.duration) / STOP_MS);
     s = length - reserve + reserve * (1 - (1 - k) * (1 - k));
   }
-  const f = s / length;
-  return { x: g.fromX + dx * f, y: g.fromY + dy * f, moving: elapsed < g.duration + STOP_MS };
+  const moving = elapsed < g.duration + STOP_MS;
+  if (s < first) {
+    const f = s / first;
+    return { x: g.fromX + (vx - g.fromX) * f, y: g.fromY + (vy - g.fromY) * f, moving };
+  }
+  const f = second > 0 ? (s - first) / second : 1;
+  return { x: vx + dx * f, y: vy + dy * f, moving };
 }
 
 export interface MoveOptions {
@@ -177,10 +196,25 @@ export class Track {
   }
 
   private start(x: number, y: number, duration: number, now: number, delayMs = 0): void {
-    const p = glideAt(this.glide, now);
+    const g = this.glide;
+    const p = glideAt(g, now);
     this.cellX = x;
     this.cellY = y;
     this.glide = { fromX: p.x, fromY: p.y, toX: x, toY: y, start: now + Math.max(0, delayMs), duration };
+    // Virage pendant le petit retard de la marche continue : passer par la case du pas précédent.
+    const rx = g.toX - p.x;
+    const ry = g.toY - p.y;
+    const rest = Math.hypot(rx, ry);
+    if (rest > 1e-6 && rest < MAX_CORNER_REST) {
+      const nx = x - g.toX;
+      const ny = y - g.toY;
+      const cross = rx * ny - ry * nx;
+      const dot = rx * nx + ry * ny;
+      if (Math.abs(cross) > 1e-6 && dot >= 0) {
+        this.glide.viaX = g.toX;
+        this.glide.viaY = g.toY;
+      }
+    }
   }
 
   /** Retour d'une case vers le départ d'une glisse encore en cours. */
