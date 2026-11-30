@@ -23,8 +23,11 @@ export const COOP_DEFAULT_TIME_LIMIT_SEC = 600;
 /** Délai entre « pas assez de joueurs » et le redémarrage automatique. */
 export const NOT_ENOUGH_PLAYERS_RESTART_MS = 3000;
 
-/** Fenêtre de reconnexion après une coupure en pleine partie. */
-export const RECONNECTION_SECONDS = 60;
+/**
+ * Fenêtre de reconnexion après une coupure (salle d'attente ou partie) : 3 min, le temps de
+ * répondre à un message dans une autre appli. Pendant ce temps, le joueur absent reste immobile.
+ */
+export const RECONNECTION_SECONDS = 180;
 
 /** Options de `client.create('coop', …)`. */
 export interface CreateOptions {

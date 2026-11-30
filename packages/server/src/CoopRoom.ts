@@ -132,6 +132,8 @@ function parseTimeLimit(raw: unknown): number | null {
 export class CoopRoom extends Room {
   /** Délai avant redémarrage après « pas assez de joueurs » (modifiable par les tests). */
   static restartDelayMs = NOT_ENOUGH_PLAYERS_RESTART_MS;
+  /** Fenêtre de reconnexion après une coupure (modifiable par les tests). */
+  static reconnectionSeconds = RECONNECTION_SECONDS;
 
   private size: 2 | 3 | 4 = 2;
   private unlockedMain = 0;
@@ -183,17 +185,23 @@ export class CoopRoom extends Room {
     this.broadcastLobby();
   }
 
-  /** Coupure sans consentement : en partie, le joueur devient un fantôme et peut revenir. */
+  /**
+   * Coupure sans consentement (onglet ou appli quittés, réseau perdu) : la place est gardée
+   * `reconnectionSeconds`. En salle d'attente, le joueur apparaît déconnecté. En partie, il reste
+   * immobile à sa place (ni mort ni fantôme : les autres ne perdent pas à cause de lui) ; il ne
+   * compte plus dans les votes. Délai dépassé : onLeave le retire (fantôme parti).
+   */
   onDrop(client: Client): void {
     const index = this.slotIndexOf(client);
-    if (index < 0 || this.phase === 'lobby') return; // en salle : onLeave libère la place
+    if (index < 0) return;
     const slot = this.slots[index]!;
     slot.connected = false;
-    this.killPlayerOfSlot(index);
+    this.freezePlayerOfSlot(index);
     this.game?.votes.delete(slot.sessionId);
     this.updateHost();
-    this.checkVotes();
-    this.allowReconnection(client, RECONNECTION_SECONDS).catch(() => {
+    if (this.phase === 'lobby') this.broadcastLobby();
+    else this.checkVotes();
+    this.allowReconnection(client, CoopRoom.reconnectionSeconds).catch(() => {
       // Délai dépassé : Colyseus appelle ensuite onLeave, qui libère la place.
     });
   }
@@ -215,6 +223,13 @@ export class CoopRoom extends Room {
     if (game) {
       // Le revenu n'a pas de base pour les 'tick' : le prochain tick envoie un état complet.
       game.sent = null;
+      // Il repart avec une nouvelle session (numéros d'entrée depuis 1) : rien d'ancien n'est rejoué.
+      const gameIndex = game.gameSlots.indexOf(index);
+      if (gameIndex >= 0) {
+        game.inputs[gameIndex] = emptyInput();
+        game.lastSeq[gameIndex] = 0;
+        game.acks[gameIndex] = 0;
+      }
       const msg: LevelMessage = {
         levelId: this.levelId,
         playerCount: game.state.playerCount,
@@ -456,6 +471,16 @@ export class CoopRoom extends Room {
    * Le joueur de cet emplacement devient un fantôme parti (`gone`) : il n'occupe plus de case et
    * aucun cœur ne le ramène (il reprend sa place au prochain redémarrage du niveau).
    */
+  /** Le joueur de cet emplacement s'arrête : entrées vidées, plus rien en attente. */
+  private freezePlayerOfSlot(slotIndex: number): void {
+    const game = this.game;
+    if (!game) return;
+    const gameIndex = game.gameSlots.indexOf(slotIndex);
+    if (gameIndex < 0) return;
+    game.inputs[gameIndex] = emptyInput();
+    game.acks[gameIndex] = game.lastSeq[gameIndex]!;
+  }
+
   private killPlayerOfSlot(slotIndex: number): void {
     const game = this.game;
     if (!game) return;

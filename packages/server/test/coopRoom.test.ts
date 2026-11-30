@@ -522,8 +522,7 @@ describe('CoopRoom', () => {
     await ia.next('notEnoughPlayers');
   });
 
-  it('coupure : reconnexion automatique, la place est reprise au redémarrage', async () => {
-    CoopRoom.restartDelayMs = 800;
+  it('coupure en partie : le joueur reste immobile et vivant, puis reprend sa place sans redémarrage', async () => {
     const { b, ia, ib } = await startedCoop();
     // Reconnexion automatique du SDK immédiate (par défaut : 5 s de présence minimale).
     b.reconnection.minUptime = 0;
@@ -532,16 +531,51 @@ describe('CoopRoom', () => {
     const reconnected = new Promise<void>((resolve) => b.onReconnect.once(resolve));
     await ia.next<StateMessage>('state');
     void b.leave(false); // ne se résout pas : la salle se reconnecte ; fermeture sans consentement → onDrop + allowReconnection
-    await ia.next<StateMessage>('state', (m) => m.state.players[1]!.alive === false);
-    await ia.next('notEnoughPlayers');
+    const during = await ia.next<StateMessage>('state', (m) => m.state.tick >= 3);
+    expect(during.state.players[1]!.alive).toBe(true);
+    expect(during.state.players[1]!.gone).toBeUndefined();
     await reconnected;
-    // Le SDK se reconnecte tout seul ; au redémarrage les deux joueurs repartent.
-    const la = await ia.next<LevelMessage>('level', () => true, 5000);
-    expect(la.playerCount).toBe(2);
+    // Le revenu reçoit sa place dans la partie en cours, puis un état complet ; ses entrées repartent de 1.
     const lb = await ib.next<LevelMessage>('level', () => true, 5000);
     expect(lb.yourIndex).toBe(1);
-    const s = await ia.next<StateMessage>('state', (m) => m.state.tick === 1);
+    const s = await ib.next<StateMessage>('state', (m) => m.state.tick > during.state.tick, 5000);
     expect(s.state.players.every((p) => p.alive)).toBe(true);
+    b.send('intent', { dir: 'right', seq: 1 });
+    await ib.next<StateMessage>('state', (m) => m.acks[1] === 1, 5000);
+  });
+
+  it('coupure en salle d’attente : la place est gardée, le joueur revient', async () => {
+    const { room: a, box: ia } = await createRoom();
+    await ia.next('lobby');
+    const { room: b } = await joinRoom(a.roomId, 'Bob');
+    await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+    b.reconnection.enabled = false;
+    const token = b.reconnectionToken;
+    void b.leave(false);
+    const absent = await ia.next<LobbyMessage>('lobby', (m) => m.players.some((p) => !p.connected));
+    expect(absent.players).toHaveLength(2);
+    const b2 = await colyseus.sdk.reconnect(token);
+    const ib2 = inbox(b2);
+    const back = await ia.next<LobbyMessage>('lobby', (m) => m.players.every((p) => p.connected));
+    expect(back.players.map((p) => p.name)).toContain('Bob');
+    expect((await ib2.next<LobbyMessage>('lobby')).players).toHaveLength(2);
+  });
+
+  it('coupure plus longue que le délai : la place est libérée', async () => {
+    CoopRoom.reconnectionSeconds = 0.3;
+    try {
+      const { room: a, box: ia } = await createRoom();
+      await ia.next('lobby');
+      const { room: b } = await joinRoom(a.roomId, 'Bob');
+      await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+      b.reconnection.enabled = false;
+      const token = b.reconnectionToken;
+      void b.leave(false);
+      await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 1, 5000);
+      await expect(colyseus.sdk.reconnect(token)).rejects.toBeTruthy();
+    } finally {
+      CoopRoom.reconnectionSeconds = 180;
+    }
   });
 
   it('vote de redémarrage : les deux votent → tick repart à 1', async () => {
@@ -677,7 +711,7 @@ describe('CoopRoom à 3', () => {
     c.reconnection.enabled = false;
     const token = c.reconnectionToken;
     void c.leave(false);
-    await ia.next<StateMessage>('state', (m) => m.state.players[2]!.alive === false);
+    await ia.next<StateMessage>('state', (m) => m.state.tick >= 3);
 
     // A et B (seuls connectés) votent : redémarrage à deux, sans C.
     a.send('restartVote', {});
@@ -722,7 +756,7 @@ describe('CoopRoom à 3', () => {
     const tokenD = d.reconnectionToken;
     void c.leave(false);
     void d.leave(false);
-    await ia.next<StateMessage>('state', (m) => !m.state.players[2]!.alive && !m.state.players[3]!.alive);
+    await ia.next<StateMessage>('state', (m) => m.state.tick >= 3);
 
     // 2 connectés sur 4 : il faut 2 votes, A et B redémarrent à deux.
     a.send('restartVote', {});
