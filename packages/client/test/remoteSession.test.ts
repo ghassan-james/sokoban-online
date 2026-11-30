@@ -3,6 +3,7 @@ import { COOP_DEFAULT_TIME_LIMIT_SEC, createState, parseLevel } from '@sokoban/c
 import { step, TICK_MS, WALK_TICKS } from '@sokoban/core';
 import type { Dir, GameState, StateMessage } from '@sokoban/core';
 import { RemoteSession, type MessageChannel } from '../src/session/RemoteSession';
+import { glideAt, moveDurationMs } from '../src/render/motion';
 
 const LEVEL = parseLevel('test/coop', ['name: Test', 'world: classique', '---', '#######', '#@ $.2#', '#######'].join('\n'));
 
@@ -275,25 +276,52 @@ describe('RemoteSession', () => {
     expect(at).toEqual([1050]);
   });
 
-  it("othersView interpole les autres joueurs avec 100 ms de retard", () => {
+  it("othersView : chaque pas d'un autre joueur glisse comme un pas local, 100 ms plus tard", () => {
     let now = 0;
     const { room, emit } = fakeRoom();
     const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
     const base = createState(LEVEL, 2, 180);
-    const at = (x: number): GameState => ({
+    const at = (x: number, tick: number): GameState => ({
       ...base,
-      players: base.players.map((p) => (p.id === 1 ? { ...p, x } : p)),
+      tick,
+      players: base.players.map((p) => (p.id === 1 ? { ...p, x, lastMove: 'walk' as const } : p)),
     });
-    now = 1000;
-    emit('state', { state: at(5), events: [], acks: [0, 0] });
-    now = 1050;
-    emit('state', { state: at(4), events: [], acks: [0, 0] });
     const p2 = base.players[1]!;
+    now = 1000;
+    emit('state', { state: at(5, 20), events: [], acks: [0, 0] });
+    now = 1050;
+    emit('state', { state: at(4, 21), events: [], acks: [0, 0] });
     expect(s.othersView(1100)).toEqual([{ id: 1, x: 5, y: p2.y }]);
-    expect(s.othersView(1125)).toEqual([{ id: 1, x: 4.5, y: p2.y }]);
-    expect(s.othersView(1150)).toEqual([{ id: 1, x: 4, y: p2.y }]);
+    expect(s.othersView(1150)).toEqual([{ id: 1, x: 5, y: p2.y }]); // le pas commence
+    // À mi-pas (75 ms sur 150) : à mi-chemin, moins la petite réserve de la décélération.
+    const g = glideAt({ fromX: 5, fromY: 0, toX: 4, toY: 0, start: 0, duration: moveDurationMs('walk') }, 75).x;
+    expect(s.othersView(1225)[0]!.x).toBeCloseTo(g);
     expect(s.othersView(5000)).toEqual([{ id: 1, x: 4, y: p2.y }]);
-    expect(s.othersView(0)).toEqual([{ id: 1, x: 5, y: p2.y }]);
+  });
+
+  it('othersView : marche continue d’un autre joueur à vitesse constante (pas de traversée en un tick)', () => {
+    let now = 0;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    const base = createState(LEVEL, 2, 180);
+    // Le joueur 2 recule d'une case tous les WALK_TICKS ticks (de x = 30 à x = 10).
+    let x = 30;
+    const speeds: number[] = [];
+    let prev: { t: number; x: number } | null = null;
+    for (let tick = 1; tick <= 60; tick++) {
+      if (tick % WALK_TICKS === 0 && x > 10) x--;
+      const state = { ...base, tick, players: base.players.map((p) => (p.id === 1 ? { ...p, x, lastMove: 'walk' as const } : p)) };
+      for (let f = 0; f < 3; f++) {
+        now = tick * TICK_MS + f * (TICK_MS / 3) + (f === 0 ? (tick % 4) * 3 : 0); // gigue de réception (0 à 9 ms)
+        if (f === 0) emit('state', { state, events: [], acks: [0, 0] });
+        const vx = s.othersView(now)[0]!.x;
+        if (prev !== null && tick > 15 && tick < 50) speeds.push(((prev.x - vx) / (now - prev.t)) * 1000);
+        prev = { t: now, x: vx };
+      }
+    }
+    const target = 1000 / moveDurationMs('walk');
+    // Avant : 0 pendant deux ticks sur trois, puis 20 cases/s. Maintenant : régulière.
+    for (const v of speeds) expect(Math.abs(v - target) / target).toBeLessThan(0.05);
   });
 
   it('othersView en spectateur : tous les joueurs', () => {

@@ -9,6 +9,8 @@ import { COOP_DEFAULT_TIME_LIMIT_SEC, createState, TICK_MS } from '@sokoban/core
 import type { Dir, GameEvent, GameState, IntentMessage, LevelDef, PowerId, StateMessage } from '@sokoban/core';
 import type { ChangeListener, Session } from './Session';
 import { MAX_ESTIMATED_AHEAD_TICKS, predict, type PendingIntent } from './prediction';
+import { forcedMoveMs, moveDurationMs, Track } from '../render/motion';
+import { forcedMovers } from '../render/terrainLook';
 
 /** Ce que RemoteSession utilise d'une salle (Room du SDK, RoomLink ou faux pour les tests). */
 export interface MessageChannel {
@@ -45,8 +47,8 @@ const ARRIVAL_WINDOW = 20;
 const MAX_LATE_COMPENSATION_MS = 2 * TICK_MS;
 /** Retard d'affichage des autres joueurs sur les états serveur reçus. */
 export const INTERPOLATION_DELAY_MS = 100;
-/** Durée d'historique gardée pour l'interpolation. */
-const SNAPSHOT_HISTORY_MS = 1000;
+/** Glisse d'un saut de téléporteur d'un autre joueur (comme BoardView). */
+const REMOTE_TELEPORT_MS = 260;
 
 /** Intention envoyée : `expectWait` si la recharge prédite devait la retarder côté serveur. */
 interface SentIntent extends PendingIntent {
@@ -59,9 +61,19 @@ interface Sample {
   at: number;
 }
 
-interface Snapshot {
-  at: number;
-  players: OtherView[];
+/**
+ * Autre joueur affiché : ses pas, vus dans les états serveur, sont rejoués avec la même glisse
+ * que le joueur local (durée du pas, léger retard en marche continue), INTERPOLATION_DELAY_MS
+ * plus tard. Interpoler directement entre deux états (50 ms) le ferait traverser la case en un
+ * tick puis attendre deux ticks : une marche saccadée.
+ */
+interface OtherTrack {
+  track: Track;
+  /** Pas reçus pas encore montrés : case, durée, instant (ms) de début et saut voulu. */
+  queue: { x: number; y: number; duration: number; at: number; far: boolean }[];
+  /** Dernière case reçue. */
+  x: number;
+  y: number;
 }
 
 const defaultClock: Clock = () => performance.now();
@@ -98,7 +110,10 @@ export class RemoteSession implements Session {
   private leadMs = 0;
   /** Instant (horloge de la session) auquel `leadMs` a été calculé ; l'avance croît ensuite avec le temps. */
   private leadAt = 0;
-  private snapshots: Snapshot[] = [];
+  /** Autres joueurs (tous en spectateur), par id. */
+  private readonly others = new Map<number, OtherTrack>();
+  /** Un état serveur a-t-il déjà placé les autres joueurs ? */
+  private othersSynced = false;
   /**
    * Un nouveau 'level' est arrivé : cette session appartient à la partie précédente (la scène
    * va être relancée, peut-être tard si l'onglet est masqué) ; ses 'state' suivants sont ignorés.
@@ -231,27 +246,24 @@ export class RemoteSession implements Session {
   }
 
   /**
-   * Positions des joueurs autres que le joueur local (tous en spectateur), interpolées entre
-   * les états serveur reçus, `INTERPOLATION_DELAY_MS` en retard sur `nowMs` (même horloge que
-   * celle de la session). Avant le premier état reçu : positions de départ. Pas d'extrapolation.
+   * Positions des joueurs autres que le joueur local (tous en spectateur), en cases,
+   * `INTERPOLATION_DELAY_MS` en retard sur `nowMs` (même horloge que celle de la session) : chaque
+   * pas reçu glisse comme un pas local (voir OtherTrack). Avant le premier état reçu : positions
+   * de départ. Pas d'extrapolation. `nowMs` ne doit pas reculer d'un appel à l'autre.
    */
   othersView(nowMs: number): OtherView[] {
-    const snaps = this.snapshots;
-    if (snaps.length === 0) return this.othersOf(this.server);
+    if (!this.othersSynced) return this.othersOf(this.server);
     const t = nowMs - INTERPOLATION_DELAY_MS;
-    const first = snaps[0]!;
-    const last = snaps[snaps.length - 1]!;
-    if (t <= first.at) return first.players.map((p) => ({ ...p }));
-    if (t >= last.at) return last.players.map((p) => ({ ...p }));
-    let i = 1;
-    while (snaps[i]!.at < t) i++;
-    const a = snaps[i - 1]!;
-    const b = snaps[i]!;
-    const k = b.at > a.at ? (t - a.at) / (b.at - a.at) : 1;
-    return b.players.map((pb) => {
-      const pa = a.players.find((p) => p.id === pb.id) ?? pb;
-      return { id: pb.id, x: pa.x + (pb.x - pa.x) * k, y: pa.y + (pb.y - pa.y) * k };
-    });
+    const out: OtherView[] = [];
+    for (const [id, o] of this.others) {
+      while (o.queue.length > 0 && o.queue[0]!.at <= t) {
+        const m = o.queue.shift()!;
+        o.track.moveTo(m.x, m.y, m.duration, m.at, { far: m.far });
+      }
+      const p = o.track.position(t);
+      out.push({ id, x: p.x, y: p.y });
+    }
+    return out;
   }
 
   onChange(cb: ChangeListener): () => void {
@@ -283,11 +295,13 @@ export class RemoteSession implements Session {
     const prevPos = this.server.tick * TICK_MS + this.leadNow(now);
     this.server = state;
     this.synced = true;
-    this.pushSnapshot(now, state);
     this.arrivals.push(now - state.tick * TICK_MS);
     if (this.arrivals.length > ARRIVAL_WINDOW) this.arrivals.shift();
     /** Instant où cet état serait arrivé sans gigue. */
     const anchor = Math.min(...this.arrivals) + state.tick * TICK_MS;
+    // Pas des autres joueurs datés sur la ligne d'arrivée (sans la gigue du réseau), sans
+    // remonter de plus d'un tick (serveur qui a pris du retard).
+    this.queueOthers(state, msg.events ?? [], Math.min(now, Math.max(anchor, now - TICK_MS)));
 
     if (this.spectator) {
       this.current = state;
@@ -377,10 +391,29 @@ export class RemoteSession implements Session {
     return state.players.filter((p) => p.id !== this.localPlayer).map((p) => ({ id: p.id, x: p.x, y: p.y }));
   }
 
-  private pushSnapshot(at: number, state: GameState): void {
-    this.snapshots.push({ at, players: this.othersOf(state) });
-    // Au moins deux états, et pas plus d'une seconde d'historique.
-    while (this.snapshots.length > 2 && this.snapshots[0]!.at < at - SNAPSHOT_HISTORY_MS) this.snapshots.shift();
+  /** Pas des autres joueurs vus dans un nouvel état serveur, à montrer à partir de `at`. */
+  private queueOthers(state: GameState, events: readonly GameEvent[], at: number): void {
+    const forced = forcedMovers(events);
+    const teleported = new Set<number>();
+    for (const e of events) if (e.type === 'powerUsed' && e.power === 'teleport') teleported.add(e.player);
+    for (const p of state.players) {
+      if (p.id === this.localPlayer) continue;
+      let o = this.others.get(p.id);
+      if (!o || !this.othersSynced) {
+        // Premier état (début ou reconnexion en pleine partie) : posés sans glisse.
+        this.others.set(p.id, (o = { track: new Track(p.x, p.y), queue: [], x: p.x, y: p.y }));
+        continue;
+      }
+      if (p.x === o.x && p.y === o.y) continue;
+      const cause = forced.players.get(p.id);
+      const far = teleported.has(p.id);
+      const duration = cause ? forcedMoveMs(cause) : far ? REMOTE_TELEPORT_MS : moveDurationMs(p.lastMove ?? 'walk');
+      const last = o.queue[o.queue.length - 1];
+      o.queue.push({ x: p.x, y: p.y, duration, at: last ? Math.max(at, last.at) : at, far });
+      o.x = p.x;
+      o.y = p.y;
+    }
+    this.othersSynced = true;
   }
 
   private emit(events: GameEvent[], at?: number): void {
