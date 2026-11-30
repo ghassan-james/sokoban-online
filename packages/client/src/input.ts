@@ -1,4 +1,4 @@
-// Entrées du joueur : flèches et ZQSD au clavier, joystick tactile à 8 directions, manette.
+// Entrées du joueur : flèches et ZQSD au clavier, joystick ou croix tactile à 8 directions, manette.
 // Au clavier, toutes les touches orthogonales enfoncées se combinent (deux touches voisines
 // donnent une diagonale, voir combineDirs). La manette est lue à chaque image (update).
 // Actions : pouvoirs (1, 2, 3 ; manette X, Y, RB) et retour arrière (U ou Retour arrière ;
@@ -9,7 +9,9 @@ import type { Dir, OrthoDir, PowerId } from '@sokoban/core';
 import { mergePads, noButtons, pressedNow, readPad, stickToDir, type PadButtons, type PadLike } from './gamepad';
 import { powerForKey } from './powerUi';
 import { combineDirs } from './render/motion';
+import { arrowDir, type Rect, type TouchMode } from './touchControls';
 import { FONT } from './ui/Dialog';
+import { drawArrowPad } from './ui/padGraphics';
 
 /** Touches par valeur de `KeyboardEvent.key` (indépendant de la disposition). */
 const KEY_DIRS: Record<string, OrthoDir> = {
@@ -48,28 +50,26 @@ export type GameAction = PowerId | 'undo';
 /** Boutons de manette des actions. */
 const PAD_ACTIONS: Partial<Record<keyof PadButtons, GameAction>> = { x: 'aimant', y: 'double', rb: 'teleport', lb: 'undo' };
 
-/** Place réservée au joystick tactile (côté de son carré englobant, marges comprises). */
-export function dpadReserve(viewW: number, viewH: number): number {
-  return dpadRadius(viewW, viewH) * 6 + 24;
-}
-
-function dpadRadius(viewW: number, viewH: number): number {
-  return Math.round(Math.max(24, Math.min(42, Math.min(viewW, viewH) * 0.065)));
+interface TouchPad {
+  mode: TouchMode;
+  base: Phaser.GameObjects.Arc | null;
+  knob: Phaser.GameObjects.Arc | null;
+  arrows: Phaser.GameObjects.Graphics | null;
+  cx: number;
+  cy: number;
+  /** Côté du carré englobant. */
+  side: number;
+  pointerId: number | null;
+  dir: Dir | null;
+  visible: boolean;
 }
 
 export class InputController {
   /** Touches orthogonales enfoncées, la plus récente en dernier. */
   private readonly pressed: OrthoDir[] = [];
   private readonly keyboard: Phaser.Input.Keyboard.KeyboardPlugin | null;
-  private stick: {
-    base: Phaser.GameObjects.Arc;
-    knob: Phaser.GameObjects.Arc;
-    cx: number;
-    cy: number;
-    radius: number;
-    pointerId: number | null;
-    dir: Dir | null;
-  } | null = null;
+  /** Commande de déplacement tactile : joystick ou croix à 8 flèches. */
+  private stick: TouchPad | null = null;
   private padDir: Dir | null = null;
   /** Boutons de la manette à la lecture précédente (null : pas encore lue). */
   private padPrev: PadButtons | null = null;
@@ -84,6 +84,7 @@ export class InputController {
     private readonly onIntent: (dir: Dir | null) => void,
     private readonly onPadButton: (button: PadButton) => void = () => {},
     private readonly onAction: (action: GameAction) => void = () => {},
+    mode: TouchMode = 'joystick',
   ) {
     this.keyboard = scene.input.keyboard;
     this.keyboard?.on('keydown', this.handleKeyDown, this);
@@ -94,7 +95,14 @@ export class InputController {
     window.addEventListener('gamepadconnected', this.onGamepadConnected);
 
     this.touch = scene.sys.game.device.input.touch;
-    if (this.touch) this.createStick();
+    if (this.touch) {
+      this.scene.input.addPointer(2);
+      this.scene.input.on(Phaser.Input.Events.POINTER_DOWN, this.onPointerDown, this);
+      this.scene.input.on(Phaser.Input.Events.POINTER_MOVE, this.onPointerMove, this);
+      this.scene.input.on(Phaser.Input.Events.POINTER_UP, this.onPointerUp, this);
+      this.scene.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onPointerUp, this);
+      this.createStick(mode);
+    }
   }
 
   private readonly handleKeyDown = (e: KeyboardEvent): void => {
@@ -198,21 +206,67 @@ export class InputController {
 
   // --- Joystick tactile -----------------------------------------------------------
 
-  private createStick(): void {
-    this.scene.input.addPointer(2);
-    const base = this.scene.add.circle(0, 0, 10, 0xffffff, 0.14).setStrokeStyle(2, 0xffffff, 0.5).setDepth(100);
-    const knob = this.scene.add.circle(0, 0, 10, 0xffffff, 0.4).setStrokeStyle(2, 0xffffff, 0.7).setDepth(101);
-    this.stick = { base, knob, cx: 0, cy: 0, radius: 10, pointerId: null, dir: null };
-    this.scene.input.on(Phaser.Input.Events.POINTER_DOWN, this.onPointerDown, this);
-    this.scene.input.on(Phaser.Input.Events.POINTER_MOVE, this.onPointerMove, this);
-    this.scene.input.on(Phaser.Input.Events.POINTER_UP, this.onPointerUp, this);
-    this.scene.input.on(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onPointerUp, this);
+  private createStick(mode: TouchMode): void {
+    const keep = this.stick;
+    const s: TouchPad = {
+      mode,
+      base: null,
+      knob: null,
+      arrows: null,
+      cx: keep?.cx ?? 0,
+      cy: keep?.cy ?? 0,
+      side: keep?.side ?? 60,
+      pointerId: null,
+      dir: null,
+      visible: keep?.visible ?? true,
+    };
+    if (mode === 'arrows') {
+      s.arrows = this.scene.add.graphics().setDepth(100);
+    } else {
+      s.base = this.scene.add.circle(0, 0, 10, 0x06101c, 0.35).setStrokeStyle(2, 0xffffff, 0.5).setDepth(100);
+      s.knob = this.scene.add.circle(0, 0, 10, 0xffffff, 0.4).setStrokeStyle(2, 0xffffff, 0.7).setDepth(101);
+    }
+    this.stick = s;
+    this.placeStick(s.cx, s.cy, s.side);
+    this.setPadVisible(s.visible);
+  }
+
+  private destroyStick(): void {
+    const s = this.stick;
+    if (!s) return;
+    s.base?.destroy();
+    s.knob?.destroy();
+    s.arrows?.destroy();
+    this.stick = null;
+  }
+
+  /** Joystick ou flèches (réglage « Commandes tactiles »). */
+  setMode(mode: TouchMode): void {
+    if (!this.stick || this.stick.mode === mode) return;
+    const hadDir = this.stick.dir !== null;
+    this.destroyStick();
+    this.createStick(mode);
+    if (hadDir) this.emit();
+  }
+
+  /** Cache la commande de déplacement (écran de placement des commandes ouvert). */
+  setPadVisible(visible: boolean): void {
+    const s = this.stick;
+    if (!s) return;
+    s.visible = visible;
+    s.base?.setVisible(visible);
+    s.knob?.setVisible(visible);
+    s.arrows?.setVisible(visible);
+    if (!visible && s.pointerId !== null) this.releaseStick();
   }
 
   private onPointerDown(pointer: Phaser.Input.Pointer): void {
     const s = this.stick;
-    if (!s || s.pointerId !== null) return;
-    if (Math.hypot(pointer.x - s.cx, pointer.y - s.cy) > s.radius * JOYSTICK_GRAB) return;
+    if (!s || !s.visible || s.pointerId !== null) return;
+    const dx = pointer.x - s.cx;
+    const dy = pointer.y - s.cy;
+    const reach = (s.side / 2) * JOYSTICK_GRAB;
+    if (s.mode === 'arrows' ? Math.max(Math.abs(dx), Math.abs(dy)) > reach : Math.hypot(dx, dy) > reach) return;
     s.pointerId = pointer.id;
     this.moveStick(pointer);
   }
@@ -227,39 +281,57 @@ export class InputController {
     else if (this.stick && !this.scene.input.manager.pointers.some((p) => p.isDown)) this.releaseStick();
   }
 
-  /** Angle découpé en 8 secteurs ; la boule suit le doigt sans sortir du disque. */
+  /** Joystick : angle découpé en 8 secteurs, la boule suit le doigt. Flèches : case sous le doigt. */
   private moveStick(pointer: Phaser.Input.Pointer): void {
     const s = this.stick!;
     const dx = pointer.x - s.cx;
     const dy = pointer.y - s.cy;
-    const len = Math.hypot(dx, dy);
-    const k = len > s.radius ? s.radius / len : 1;
-    s.knob.setPosition(s.cx + dx * k, s.cy + dy * k);
-    s.dir = stickToDir(dx / s.radius, dy / s.radius, JOYSTICK_DEADZONE);
-    s.base.setFillStyle(0xffffff, s.dir ? 0.22 : 0.14);
+    let dir: Dir | null;
+    if (s.mode === 'arrows') {
+      dir = arrowDir(dx, dy, s.side);
+      if (dir !== s.dir) drawArrowPad(s.arrows!, s.side, dir);
+    } else {
+      const radius = s.side / 2 - 4;
+      const len = Math.hypot(dx, dy);
+      const k = len > radius ? radius / len : 1;
+      s.knob!.setPosition(s.cx + dx * k, s.cy + dy * k);
+      dir = stickToDir(dx / radius, dy / radius, JOYSTICK_DEADZONE);
+      s.base!.setFillStyle(dir ? 0x16304c : 0x06101c, dir ? 0.5 : 0.35);
+    }
+    s.dir = dir;
     this.emit();
   }
 
   private releaseStick(): void {
     const s = this.stick!;
     s.pointerId = null;
+    const had = s.dir;
     s.dir = null;
-    s.knob.setPosition(s.cx, s.cy);
-    s.base.setFillStyle(0xffffff, 0.14);
+    s.knob?.setPosition(s.cx, s.cy);
+    s.base?.setFillStyle(0x06101c, 0.35);
+    if (s.arrows && had) drawArrowPad(s.arrows, s.side, null);
     this.emit();
   }
 
-  /** Place le joystick en bas à droite de l'écran. */
-  layout(viewW: number, viewH: number): void {
+  private placeStick(cx: number, cy: number, side: number): void {
+    const s = this.stick!;
+    s.cx = cx;
+    s.cy = cy;
+    s.side = side;
+    s.base?.setPosition(cx, cy).setRadius(side / 2 - 4);
+    s.knob?.setPosition(cx, cy).setRadius(side / 6 - 2);
+    if (s.arrows) {
+      s.arrows.setPosition(cx, cy);
+      drawArrowPad(s.arrows, side, null);
+    }
+  }
+
+  /** Place la commande de déplacement dans son carré (voir touchControls.placeControls). */
+  layout(rect: Rect): void {
     const s = this.stick;
     if (!s) return;
-    const r = dpadRadius(viewW, viewH);
-    s.radius = r * 3 - 4;
-    s.cx = viewW - 12 - r * 3;
-    s.cy = viewH - 12 - r * 3;
-    s.base.setPosition(s.cx, s.cy).setRadius(s.radius);
-    s.knob.setPosition(s.cx, s.cy).setRadius(r);
     if (s.pointerId !== null) this.releaseStick();
+    this.placeStick(rect.x + rect.w / 2, rect.y + rect.h / 2, Math.min(rect.w, rect.h));
   }
 
   destroy(): void {
@@ -268,14 +340,12 @@ export class InputController {
     this.keyboard?.removeCapture(CAPTURED_KEYS);
     window.removeEventListener('blur', this.releaseAll);
     window.removeEventListener('gamepadconnected', this.onGamepadConnected);
-    if (this.stick) {
+    if (this.touch) {
       this.scene.input.off(Phaser.Input.Events.POINTER_DOWN, this.onPointerDown, this);
       this.scene.input.off(Phaser.Input.Events.POINTER_MOVE, this.onPointerMove, this);
       this.scene.input.off(Phaser.Input.Events.POINTER_UP, this.onPointerUp, this);
       this.scene.input.off(Phaser.Input.Events.POINTER_UP_OUTSIDE, this.onPointerUp, this);
-      this.stick.base.destroy();
-      this.stick.knob.destroy();
-      this.stick = null;
+      this.destroyStick();
     }
     this.toastTimer?.remove();
     this.toast?.destroy();

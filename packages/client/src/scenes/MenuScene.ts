@@ -1,4 +1,5 @@
-// Menu d'accueil : Solo, salles en ligne (créer / rejoindre), « Mon personnage » et réglage du chrono.
+// Menu d'accueil : Solo, salles en ligne (créer / rejoindre), « Mon personnage », « Réglages »
+// (commandes tactiles) et réglage du chrono.
 // `?salle=CODE` dans l'URL ouvre directement « Rejoindre » avec ce code.
 
 import * as Phaser from 'phaser';
@@ -12,6 +13,7 @@ import { DomForm } from '../ui/DomForm';
 import { loadSave, MAX_TIME_SEC, MIN_TIME_SEC, writeSave } from '../save';
 import type { SaveData } from '../save';
 import { BACKGROUND_KEY } from '../themes';
+import { ControlsEditor } from '../ui/ControlsEditor';
 import { ACCENT, createButton, FONT } from '../ui/Dialog';
 import { formatClock } from '../ui/Hud';
 
@@ -33,6 +35,7 @@ export class MenuScene extends Phaser.Scene {
   private form: DomForm | null = null;
   /** Incrémenté à chaque connexion lancée ou abandonnée : une réponse périmée est ignorée. */
   private attempt = 0;
+  private editor: ControlsEditor | null = null;
 
   constructor() {
     super('menu');
@@ -42,6 +45,7 @@ export class MenuScene extends Phaser.Scene {
     this.save = loadSave();
     this.notice = data?.message ?? null;
     this.form = null;
+    this.editor = null;
   }
 
   create(): void {
@@ -49,6 +53,8 @@ export class MenuScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this.build, this);
       this.closeForm();
+      this.editor?.destroy();
+      this.editor = null;
     });
     this.build();
     // Son personnage est dessiné dès le menu : il est prêt quand la partie commence.
@@ -95,9 +101,23 @@ export class MenuScene extends Phaser.Scene {
     y += step;
     createButton(this, width / 2, y, btnW, btnH, 'Rejoindre', () => this.openJoin(''));
     y += step;
-    createButton(this, width / 2, y, btnW, btnH, 'Mon personnage', () => this.openAvatar());
+    // « Mon personnage » et « Réglages » partagent une ligne : le menu tient sur un téléphone en paysage.
+    const halfW = (btnW - 12) / 2;
+    const small = halfW < 170;
+    createButton(this, width / 2 - halfW / 2 - 6, y, halfW, btnH, small ? 'Personnage' : 'Mon personnage', () => this.openAvatar(), {
+      fontSize: Math.round(btnH * (small ? 0.36 : 0.4)),
+    });
+    createButton(this, width / 2 + halfW / 2 + 6, y, halfW, btnH, 'Réglages', () => this.openSettings(), {
+      fontSize: Math.round(btnH * (small ? 0.36 : 0.4)),
+    });
     y += btnH * 1.6;
     this.buildSlider(width / 2, y, btnW);
+  }
+
+  /** Réglages : commandes tactiles (joystick ou flèches, taille, placement). */
+  private openSettings(): void {
+    if (this.form || this.editor) return;
+    this.editor = new ControlsEditor(this, { onClose: () => (this.editor = null) });
   }
 
   private openAvatar(): void {

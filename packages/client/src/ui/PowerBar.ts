@@ -1,12 +1,14 @@
 // Barre des pouvoirs : un bouton rond par pouvoir débloqué (icône en pixel art, charges
 // restantes, grisé à 0), plus le retour arrière quand le joueur en a un (solo). Au clavier et à
 // la souris, elle est sous la barre du haut, avec le numéro de la touche ; sur écran tactile,
-// les boutons sont plus gros, près du joystick. Un appui utilise le pouvoir.
+// les boutons sont plus gros, à la place choisie dans « Placer les commandes » (touchControls).
+// Un appui utilise le pouvoir.
 
 import * as Phaser from 'phaser';
 import type { PowerId } from '@sokoban/core';
 import type { GameAction } from '../input';
 import { POWER_KEYS, type PowerSlot } from '../powerUi';
+import { CONTROL_GAP, type Rect } from '../touchControls';
 import { ICONS_KEY } from '../render/icons';
 import { ensureIconTexture } from '../render/iconTexture';
 import { FONT } from './Dialog';
@@ -26,10 +28,18 @@ interface Button {
 const DEPTH = 52;
 const GAP = 10;
 
+/** Écran tactile : rectangle du groupe des pouvoirs, du retour arrière et diamètre d'un bouton. */
+export interface TouchPlace {
+  powers: Rect | null;
+  undo: Rect | null;
+  button: number;
+}
+
 export class PowerBar {
   private buttons: Button[] = [];
   private signature = '';
-  private place: { viewW: number; viewH: number; hudH: number; reserve: number } = { viewW: 0, viewH: 0, hudH: 0, reserve: 0 };
+  private place: { viewW: number; viewH: number; hudH: number; touch: TouchPlace | null } = { viewW: 0, viewH: 0, hudH: 0, touch: null };
+  private visible = true;
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -41,8 +51,8 @@ export class PowerBar {
 
   /** Diamètre d'un bouton. */
   private diameter(): number {
-    const { viewW, viewH } = this.place;
-    if (this.touch) return Math.round(Math.max(48, Math.min(64, Math.min(viewW, viewH) * 0.13)));
+    const { viewW, touch } = this.place;
+    if (this.touch) return touch?.button ?? 56;
     return viewW < 600 ? 40 : 48;
   }
 
@@ -121,7 +131,7 @@ export class PowerBar {
             : null;
       const parts: Phaser.GameObjects.GameObject[] = [bg, icon, badge, count];
       if (key) parts.push(key);
-      const container = this.scene.add.container(0, 0, parts).setDepth(DEPTH);
+      const container = this.scene.add.container(0, 0, parts).setDepth(DEPTH).setVisible(this.visible);
       bg.setInteractive({ useHandCursor: true });
       bg.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => {
         e.stopPropagation();
@@ -130,7 +140,7 @@ export class PowerBar {
       const b: Button = { action, container, bg, icon, badge, count, key, value: -1, enabled: true };
       return b;
     });
-    this.layout(this.place.viewW, this.place.viewH, this.place.hudH, this.place.reserve);
+    this.layout(this.place.viewW, this.place.viewH, this.place.hudH, this.place.touch);
   }
 
   private paint(b: Button): void {
@@ -148,29 +158,37 @@ export class PowerBar {
     this.scene.tweens.add({ targets: b.container, scale: { from: 1.18, to: 1 }, duration: 260, ease: 'Back.easeOut' });
   }
 
+  /** Cache les boutons (écran de placement des commandes ouvert). */
+  setVisible(visible: boolean): void {
+    this.visible = visible;
+    for (const b of this.buttons) b.container.setVisible(visible);
+  }
+
   /**
-   * Place les boutons. `reserve` : place du joystick tactile (bas en portrait, droite en
-   * paysage), où vont les boutons sur écran tactile.
+   * Place les boutons. Clavier et souris : rangée sous la barre du haut. Écran tactile
+   * (`touch`) : pouvoirs en rangée ou en colonne dans leur rectangle, retour arrière dans le sien.
    */
-  layout(viewW: number, viewH: number, hudH: number, reserve: number): void {
-    this.place = { viewW, viewH, hudH, reserve };
+  layout(viewW: number, viewH: number, hudH: number, touch: TouchPlace | null): void {
+    this.place = { viewW, viewH, hudH, touch };
     const d = this.diameter();
     const r = d / 2;
-    const n = this.buttons.length;
+    let k = 0;
     this.buttons.forEach((b, i) => {
       let x: number;
       let y: number;
-      if (!this.touch) {
+      if (!this.touch || !touch) {
         x = (viewW < 600 ? 12 : 22) + r + i * (d + GAP);
         y = hudH + GAP + r;
-      } else if (viewH >= viewW) {
-        // Portrait : rangée au-dessus du bouton pause, à gauche du joystick.
-        x = 12 + r + i * (d + GAP);
-        y = viewH - reserve + r + 4;
+      } else if (b.action === 'undo') {
+        const u = touch.undo ?? { x: 12, y: viewH - 12 - d, w: d, h: d };
+        x = u.x + u.w / 2;
+        y = u.y + u.h / 2;
       } else {
-        // Paysage : colonne à gauche du joystick, en bas.
-        x = viewW - reserve - r - 4;
-        y = viewH - 12 - r - (n - 1 - i) * (d + GAP);
+        const g = touch.powers ?? { x: 12, y: viewH - 12 - d, w: d, h: d };
+        const row = g.w >= g.h;
+        x = row ? g.x + r + k * (d + CONTROL_GAP) : g.x + g.w / 2;
+        y = row ? g.y + g.h / 2 : g.y + r + k * (d + CONTROL_GAP);
+        k++;
       }
       b.container.setPosition(x, y);
       b.bg.setRadius(r);

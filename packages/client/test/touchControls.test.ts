@@ -8,6 +8,8 @@ import {
   controlBox,
   controlSizes,
   defaultControls,
+  freeCenter,
+  rectsOverlap,
   loadControls,
   moveControl,
   orientationOf,
@@ -206,5 +208,22 @@ describe('arrowDir (croix à 8 flèches)', () => {
   it('un doigt qui sort de la croix garde la direction de la case la plus proche', () => {
     expect(arrowDir(0, -400, side)).toBe('up');
     expect(arrowDir(400, 400, side)).toBe('downRight');
+  });
+});
+
+describe('freeCenter (pas de chevauchement au lâcher)', () => {
+  const view = { viewW: 400, viewH: 800, top: 50 };
+  const other = { x: 100, y: 500, w: 100, h: 100 };
+  it('place libre : inchangée', () => {
+    expect(freeCenter(300, 300, { w: 50, h: 50 }, [other], view)).toEqual({ x: 300, y: 300 });
+  });
+  it('lâchée sur une autre : poussée juste à côté', () => {
+    const c = freeCenter(150, 550, { w: 50, h: 50 }, [other], view)!;
+    const r = { x: c.x - 25, y: c.y - 25, w: 50, h: 50 };
+    expect(rectsOverlap(r, other)).toBe(false);
+    expect(Math.hypot(c.x - 150, c.y - 550)).toBeLessThan(90);
+  });
+  it('aucune place : null', () => {
+    expect(freeCenter(200, 400, { w: 50, h: 50 }, [{ x: 0, y: 0, w: 400, h: 800 }], view)).toBeNull();
   });
 });

@@ -287,3 +287,35 @@ export function arrowDir(dx: number, dy: number, side: number): Dir | null {
   const row = dy < -half ? -1 : dy > half ? 1 : 0;
   return ARROW_DIRS[`${col},${row}`] ?? null;
 }
+
+export function rectsOverlap(a: Rect, b: Rect): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/**
+ * Commande lâchée sur une autre : centre libre le plus proche (cercles de plus en plus grands),
+ * toujours à l'écran. null si aucune place.
+ */
+export function freeCenter(
+  x: number,
+  y: number,
+  box: { w: number; h: number },
+  others: readonly Rect[],
+  view: Pick<ControlsView, 'viewW' | 'viewH' | 'top'>,
+): { x: number; y: number } | null {
+  const fits = (c: { x: number; y: number }): boolean => {
+    const r = { x: c.x - box.w / 2, y: c.y - box.h / 2, w: box.w, h: box.h };
+    return others.every((o) => !rectsOverlap(r, o));
+  };
+  const start = clampCenter(x, y, box, view);
+  if (fits(start)) return start;
+  const far = Math.max(view.viewW, view.viewH);
+  for (let d = 6; d < far; d += 6) {
+    for (let k = 0; k < 24; k++) {
+      const a = (k / 24) * 2 * Math.PI;
+      const c = clampCenter(x + Math.cos(a) * d, y + Math.sin(a) * d, box, view);
+      if (fits(c)) return c;
+    }
+  }
+  return null;
+}

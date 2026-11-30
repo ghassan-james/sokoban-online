@@ -19,10 +19,11 @@ import type {
   VotesMessage,
 } from '@sokoban/core';
 import { deathText, lostTitle } from '../gameTexts';
-import { dpadReserve, InputController, type GameAction, type PadButton } from '../input';
+import { InputController, type GameAction, type PadButton } from '../input';
 import { POWER_KEYS, POWER_NAMES, powerSlots, powersToAnnounce } from '../powerUi';
 import { ICONS_KEY } from '../render/icons';
 import { computeBoardLayout } from '../layout';
+import { boardArea, controlSizes, loadControls, placeControls, type ControlSettings } from '../touchControls';
 import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
 import { loadAvatar } from '../avatar/storage';
@@ -36,6 +37,7 @@ import { INTERPOLATION_DELAY_MS, RemoteSession } from '../session/RemoteSession'
 import { gamePlayerAvatars, gamePlayerNames, lobbyOrder, type RoomLink } from '../session/RoomLink';
 import type { Session } from '../session/Session';
 import { BACKGROUND_KEY } from '../themes';
+import { ControlsEditor } from '../ui/ControlsEditor';
 import { createButton, Dialog, FONT } from '../ui/Dialog';
 import { Hud, hudHeight } from '../ui/Hud';
 import { PowerBar } from '../ui/PowerBar';
@@ -47,7 +49,8 @@ export interface GameSceneData {
   online?: { link: RoomLink; level: LevelMessage };
 }
 
-type DialogKind = 'pause' | 'end' | 'menu';
+/** 'editor' : écran « Commandes tactiles » ouvert depuis la pause ou le menu en ligne. */
+type DialogKind = 'pause' | 'end' | 'menu' | 'editor';
 
 const SPECTATOR_TEXT = 'Spectateur — tu rejoindras au prochain redémarrage';
 const DANGER = '#ff7b7b';
@@ -92,6 +95,9 @@ export class GameScene extends Phaser.Scene {
   private deathTimers: Phaser.Time.TimerEvent[] = [];
   /** Message « Nouveau pouvoir » affiché. */
   private unlockBanner: Phaser.GameObjects.Container | null = null;
+  /** Réglages des commandes tactiles (joystick ou flèches, taille, positions). */
+  private controlSettings!: ControlSettings;
+  private editor: ControlsEditor | null = null;
 
   constructor() {
     super('game');
@@ -114,6 +120,8 @@ export class GameScene extends Phaser.Scene {
     this.powerBar = null;
     this.deathTimers = [];
     this.unlockBanner = null;
+    this.controlSettings = loadControls();
+    this.editor = null;
     const online = data.online;
     if (online) {
       const { link, level } = online;
@@ -166,6 +174,7 @@ export class GameScene extends Phaser.Scene {
           ),
           (button) => this.onPadButton(button),
           (action) => this.onAction(action),
+          this.controlSettings.mode,
         );
     if (!this.spectator) this.powerBar = new PowerBar(this, this.controls?.touch ?? false, (action) => this.onAction(action));
     this.updatePowerBar(this.session.state, false);
@@ -289,7 +298,8 @@ export class GameScene extends Phaser.Scene {
   override update(_time: number, delta: number): void {
     // La manette est lue même en pause (Start, A et B y répondent).
     this.controls?.update();
-    if (this.dialogKind !== 'pause') this.session.update(delta);
+    // Pause et écran des commandes en solo : le temps est figé.
+    if (this.dialogKind !== 'pause' && !(this.dialogKind === 'editor' && !this.online)) this.session.update(delta);
     const now = this.now();
     if (this.session instanceof RemoteSession) this.board.setExternalPositions(this.session.othersView(now));
     this.board.update(now);
@@ -493,6 +503,7 @@ export class GameScene extends Phaser.Scene {
     const buttons = [
       { label: 'Reprendre', onClick: () => this.closeDialog() },
       ...(this.spectator ? [] : [{ label: 'Recommencer (vote)', onClick: () => this.restart() }]),
+      ...(this.controls?.touch ? [{ label: 'Commandes tactiles', onClick: () => this.openControlsEditor() }] : []),
       { label: 'Quitter la salle', onClick: () => this.quitRoom() },
     ];
     this.showDialog('menu', new Dialog(this, { title: 'Menu', buttons }));
@@ -510,28 +521,79 @@ export class GameScene extends Phaser.Scene {
       .setScale(Math.max(width / src.width, height / src.height));
 
     const hudH = hudHeight(width);
-    // Sur écran tactile, on laisse la place de la croix (en bas en portrait, à droite en paysage).
-    let boardW = width;
-    let boardH = height;
-    if (this.controls?.touch) {
-      if (height >= width) boardH -= dpadReserve(width, height);
-      else boardW -= dpadReserve(width, height);
-    }
     const { level } = this.session;
     const barH = this.powerBar?.topReserve ?? 0;
-    this.board.layout(computeBoardLayout(boardW, boardH, level.width, level.height, hudH + barH));
+    let area = { x: 0, y: hudH + barH, w: width, h: height - hudH - barH };
+    const touch = this.controls?.touch ?? false;
+    const placed = touch
+      ? placeControls(this.controlSettings, {
+          viewW: width,
+          viewH: height,
+          top: hudH,
+          powers: this.spectator ? 0 : powerSlots(this.session.state, this.session.localPlayer).length,
+          undo: this.reservesUndo(),
+        })
+      : null;
+    // Sur écran tactile, le plateau évite les commandes, où que le joueur les ait mises.
+    if (placed) area = boardArea(Object.values(placed), width, height, hudH, level.width, level.height);
+    const lay = computeBoardLayout(area.w, area.y + area.h, level.width, level.height, area.y);
+    this.board.layout({ ...lay, x: lay.x + area.x });
     this.hud.layout(width);
-    this.controls?.layout(width, height);
-    this.powerBar?.layout(width, height, hudH, this.controls?.touch ? dpadReserve(width, height) : 0);
+    if (placed?.pad) this.controls?.layout(placed.pad);
+    this.powerBar?.layout(
+      width,
+      height,
+      hudH,
+      placed ? { powers: placed.powers, undo: placed.undo, button: controlSizes(width, height, this.controlSettings.scale).button } : null,
+    );
     const small = width < 600;
     this.noticeText?.setPosition(width / 2, hudH + barH + 10).setFontSize(small ? 15 : 18);
     this.votesText?.setPosition(width / 2, hudH + barH + (small ? 46 : 54)).setFontSize(small ? 15 : 18);
 
     this.pauseButton?.destroy();
-    const size = width < 600 ? 44 : 48;
-    this.pauseButton = createButton(this, 12 + size / 2, height - 12 - size / 2, size, size, 'II', () => this.openPause(), {
+    const pause = placed?.pause;
+    const size = pause ? pause.w : width < 600 ? 44 : 48;
+    const px = pause ? pause.x + size / 2 : 12 + size / 2;
+    const py = pause ? pause.y + size / 2 : height - 12 - size / 2;
+    this.pauseButton = createButton(this, px, py, size, size, 'II', () => this.openPause(), {
       fontSize: Math.round(size * 0.45),
-    }).setDepth(60);
+    })
+      .setDepth(60)
+      .setVisible(this.dialogKind !== 'editor');
+  }
+
+  /** Solo tactile : place du retour arrière gardée si le niveau en a (le plateau ne saute pas au premier ramassé). */
+  private reservesUndo(): boolean {
+    if (this.online || this.spectator) return false;
+    return (this.session.state.players[0]?.undos ?? 0) > 0 || this.session.level.items.some((i) => i.kind === 'retour');
+  }
+
+  /** Écran « Commandes tactiles » : les vraies commandes sont cachées pendant qu'on les place. */
+  private openControlsEditor(): void {
+    if (this.dialogKind === 'editor') return;
+    this.closeDialog();
+    this.session.setIntent(null);
+    this.dialogKind = 'editor';
+    this.controls?.setPadVisible(false);
+    this.powerBar?.setVisible(false);
+    this.pauseButton?.setVisible(false);
+    const { level } = this.session;
+    this.editor = new ControlsEditor(this, {
+      cols: level.width,
+      rows: level.height,
+      onClose: () => {
+        this.editor = null;
+        this.dialogKind = null;
+        this.controlSettings = loadControls();
+        this.controls?.setMode(this.controlSettings.mode);
+        this.controls?.setPadVisible(true);
+        this.powerBar?.setVisible(true);
+        this.relayout();
+        if (this.ended) return this.showEndDialog();
+        if (this.online) this.openOnlineMenu();
+        else this.openPause();
+      },
+    });
   }
 
   private showDialog(kind: DialogKind, dialog: Dialog): void {
@@ -548,6 +610,7 @@ export class GameScene extends Phaser.Scene {
 
   /** Manette : Start = pause (comme Échap), A = bouton principal de la fenêtre, B = retour. */
   private onPadButton(button: PadButton): void {
+    if (this.dialogKind === 'editor') return;
     if (button === 'start') this.onEscape();
     else if (button === 'a') this.dialog?.activatePrimary();
     else if (this.dialogKind === 'pause') this.resume();
@@ -575,6 +638,7 @@ export class GameScene extends Phaser.Scene {
         buttons: [
           { label: 'Reprendre', onClick: () => this.resume() },
           { label: 'Recommencer', onClick: () => this.restart() },
+          ...(this.controls?.touch ? [{ label: 'Commandes tactiles', onClick: () => this.openControlsEditor() }] : []),
           { label: 'Quitter', onClick: () => this.scene.start('menu') },
         ],
       }),
@@ -674,6 +738,8 @@ export class GameScene extends Phaser.Scene {
 
   private cleanup(): void {
     this.clearDeathTimers();
+    this.editor?.destroy();
+    this.editor = null;
     this.unlockBanner?.destroy();
     this.unlockBanner = null;
     this.powerBar?.destroy();
