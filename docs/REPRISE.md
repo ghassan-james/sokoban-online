@@ -80,6 +80,13 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
 - Plan : `docs/superpowers/plans/2026-11-30-etape3-mecaniques.md`. Tâches 1 à 5 faites (moteur, serveur, client) et **en ligne depuis le 30/11** (commit 3c93c3a, déployé sans relecture finale à la demande de Ghassan, limite atteinte).
 - Rapports et interfaces : `.superpowers/sdd/etape3/t1-report.md` à `t5-report.md` (dossier local, ignoré par git).
 - **À faire** : Task 6 (solveur solo dans `tools/solver/`, tutoriels 021/041/061/081/101/121, obstacles dans les niveaux de chaque monde). Elle a été interrompue avant tout commit : à relancer depuis le début. Ensuite, une relecture finale de la branche.
+- **Tâche 7 faite (30/11, pas encore en ligne)**, demandée par Ghassan :
+  - sur tactile, choix entre joystick et croix à 8 flèches ;
+  - écran « Commandes tactiles » (bouton Réglages du menu, pause, menu en ligne) pour glisser les commandes, régler leur taille (70–140 %) et revenir aux réglages par défaut ; positions enregistrées sous `sokoban-online/controls/v1`, en portrait et en paysage ;
+  - fonds en pixel art dessinés par le code pour les 7 mondes, animés ; `background.webp` est supprimé.
+  - Rapport : `.superpowers/sdd/etape3/t7-report.md`.
+  - Reste à essayer sur un vrai téléphone (glisser au doigt, fluidité). Sur un écran très petit (431×342), le panneau de réglages déborde sur le bouton pause.
+  - Décisions prises seules : une seule page pour tout ; une taille commune à toutes les commandes (coût moyen s'il en faut une par commande) ; le fond du menu suit le dernier monde joué.
 - En attendant, les niveaux réels n'ont pas d'obstacles. Les pouvoirs arrivent avec les charges par défaut (gant aimant ×2 dès le niveau 21, etc.). Les niveaux de démo sont dans `levels/demo/` (en développement seulement).
 
 ## File de tâches autonomes
