@@ -47,6 +47,12 @@ const ARRIVAL_WINDOW = 20;
 const MAX_LATE_COMPENSATION_MS = 2 * TICK_MS;
 /** Retard d'affichage des autres joueurs sur les états serveur reçus. */
 export const INTERPOLATION_DELAY_MS = 100;
+/**
+ * Âge maximal de la date d'un état sur la ligne d'arrivée. Des états reçus en rafale (onglet ou
+ * réseau bloqué un moment) gardent ainsi leurs dates d'origine et se rejouent dans l'ordre, au
+ * lieu de partir tous au même instant (glisse bien trop rapide, puis retour en arrière).
+ */
+const MAX_ANCHOR_AGE_MS = 500;
 /** Glisse d'un saut de téléporteur d'un autre joueur (comme BoardView). */
 const REMOTE_TELEPORT_MS = 260;
 
@@ -306,9 +312,8 @@ export class RemoteSession implements Session {
     if (this.arrivals.length > ARRIVAL_WINDOW) this.arrivals.shift();
     /** Instant où cet état serait arrivé sans gigue. */
     const anchor = Math.min(...this.arrivals) + state.tick * TICK_MS;
-    // Pas des autres joueurs datés sur la ligne d'arrivée (sans la gigue du réseau), sans
-    // remonter de plus d'un tick (serveur qui a pris du retard).
-    this.queueOthers(state, msg.events ?? [], Math.min(now, Math.max(anchor, now - TICK_MS)));
+    // Pas des autres joueurs datés sur la ligne d'arrivée (sans la gigue du réseau).
+    this.queueOthers(state, msg.events ?? [], Math.min(now, Math.max(anchor, now - MAX_ANCHOR_AGE_MS)));
 
     if (this.spectator) {
       this.current = state;
@@ -357,7 +362,7 @@ export class RemoteSession implements Session {
     // Sans avance (réseau très rapide), les pas du joueur local arrivent avec les états : datés
     // sur la ligne d'arrivée, leur cadence ne dépend pas de la gigue. Avec avance, ils viennent
     // d'update() ; ce qui change ici est un recalage, qui part de ce qui est affiché maintenant.
-    this.emit(msg.events ?? [], this.aheadTicks === 0 ? Math.min(now, Math.max(anchor, now - TICK_MS)) : undefined);
+    this.emit(msg.events ?? [], this.aheadTicks === 0 ? Math.min(now, Math.max(anchor, now - MAX_ANCHOR_AGE_MS)) : undefined);
   }
 
   /** Avance à l'instant `now` (l'avance croît avec le temps écoulé depuis son calcul). */

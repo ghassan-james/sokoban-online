@@ -356,6 +356,46 @@ describe('RemoteSession', () => {
     expect(s.serverState).toEqual({ ...base, tick: 2, ticksLeft: base.ticksLeft! - 2 });
   });
 
+  it('othersView : des états reçus en rafale (onglet bloqué) se rejouent à leur vitesse, dans l’ordre', () => {
+    let now = 0;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    const base = createState(LEVEL, 2, 180);
+    const at = (x: number, tick: number): GameState => ({
+      ...base,
+      tick,
+      players: base.players.map((p) => (p.id === 1 ? { ...p, x, lastMove: 'walk' as const } : p)),
+    });
+    for (let tick = 1; tick <= 10; tick++) {
+      now = tick * TICK_MS;
+      emit('state', { state: at(2, tick), events: [], acks: [0, 0] });
+      s.othersView(now);
+    }
+    // 300 ms bloqué : 3 pas à droite puis 1 à gauche arrivent d'un coup.
+    const xs: Record<number, number> = { 12: 3, 15: 4, 18: 5, 21: 4 };
+    let x = 2;
+    now = 22 * TICK_MS + 5;
+    for (let tick = 11; tick <= 22; tick++) {
+      x = xs[tick] ?? x;
+      emit('state', { state: at(x, tick), events: [], acks: [0, 0] });
+    }
+    const walk = 1000 / moveDurationMs('walk');
+    let prev = s.othersView(now)[0]!.x;
+    let turns = 0;
+    let lastDir = 0;
+    for (let t = now + 16; t < now + 800; t += 16) {
+      const vx = s.othersView(t)[0]!.x;
+      const v = ((vx - prev) / 16) * 1000;
+      expect(Math.abs(v)).toBeLessThan(walk * 1.25); // avant : 16,6 cases/s
+      const dir = Math.sign(Math.round(v * 100));
+      if (dir !== 0 && lastDir !== 0 && dir !== lastDir) turns++;
+      if (dir !== 0) lastDir = dir;
+      prev = vx;
+    }
+    expect(turns).toBeLessThanOrEqual(1);
+    expect(prev).toBe(4);
+  });
+
   it('othersView en spectateur : tous les joueurs', () => {
     const { room } = fakeRoom();
     const s = new RemoteSession(room, LEVEL, -1, 2, () => 0);
