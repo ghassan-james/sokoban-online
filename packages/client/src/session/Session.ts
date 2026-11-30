@@ -1,6 +1,6 @@
 // Contrat commun aux parties locales (solo) et, plus tard, en ligne.
 
-import type { Dir, GameEvent, GameState, LevelDef } from '@sokoban/core';
+import type { Dir, GameEvent, GameState, LevelDef, PowerId } from '@sokoban/core';
 
 export type ChangeListener = (state: GameState, events: GameEvent[]) => void;
 
@@ -13,6 +13,11 @@ export interface Session {
   readonly serverState: GameState;
   /** Direction voulue (touche maintenue), ou null quand aucune touche n'est enfoncée. */
   setIntent(dir: Dir | null): void;
+  /**
+   * Utilise un pouvoir une fois, dans la direction où le joueur regarde, au premier tick où il
+   * peut agir (gardé pendant la recharge). Une charge n'est consommée que si l'action réussit.
+   */
+  usePower(power: PowerId): void;
   /** À appeler à chaque image avec le temps écoulé. */
   update(deltaMs: number): void;
   /** Appelé après chaque tick (et après restart, avec events vide). Retourne un désabonnement. */

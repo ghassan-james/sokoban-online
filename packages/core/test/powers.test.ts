@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   createState,
+  isPowerId,
   levelCharges,
   parseLevel,
+  parsePowers,
   POWER_IDS,
   PUSH_TICKS,
   step,
@@ -352,5 +354,18 @@ describe('pouvoirs : coop', () => {
     expect(boxPos(ra.state, 0)).toEqual({ x: 4, y: 1 });
     expect(boxPos(rb.state, 0)).toEqual({ x: 4, y: 1 });
     expect(pos(ra.state, 1)).toEqual(pos(rb.state, 0));
+  });
+});
+
+describe('isPowerId / parsePowers', () => {
+  it('reconnaît les trois pouvoirs, rien d’autre', () => {
+    for (const p of ALL) expect(isPowerId(p)).toBe(true);
+    for (const v of ['gant', '', null, undefined, 1, {}]) expect(isPowerId(v)).toBe(false);
+  });
+
+  it('parsePowers garde les pouvoirs connus, sans doublon, dans l’ordre de POWER_IDS', () => {
+    expect(parsePowers(['teleport', 'x', 'aimant', 'teleport', 3])).toEqual(['aimant', 'teleport']);
+    expect(parsePowers(undefined)).toEqual([]);
+    expect(parsePowers('aimant')).toEqual([]);
   });
 });

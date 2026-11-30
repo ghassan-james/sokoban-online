@@ -1,7 +1,7 @@
 // Partie solo : le moteur @sokoban/core tourne dans le navigateur.
 
-import { createState, step, TICK_MS } from '@sokoban/core';
-import type { Dir, GameEvent, GameState, LevelDef } from '@sokoban/core';
+import { createState, emptyInput, receiveInput, step, takeInput, TICK_MS } from '@sokoban/core';
+import type { Dir, GameEvent, GameState, LevelDef, PowerId } from '@sokoban/core';
 import type { ChangeListener, Session } from './Session';
 
 /** Rattrapage maximal par update (onglet en arrière-plan, gros ralentissement). */
@@ -12,19 +12,26 @@ export class LocalSession implements Session {
   private current: GameState;
   private readonly timeLimitSec: number;
   private accMs = 0;
-  /** Touche actuellement maintenue. */
-  private held: Dir | null = null;
-  /** Dernière direction demandée, gardée jusqu'au prochain tick où le joueur peut bouger. */
-  private pending: Dir | null = null;
+  /**
+   * Entrées du joueur (touche maintenue, dernière direction et pouvoir gardés jusqu'au prochain
+   * tick où il peut agir) : même tampon que le serveur et la prédiction.
+   */
+  private readonly input = emptyInput();
+  /** Numéro de la dernière entrée (ordre direction / pouvoir). */
+  private seq = 0;
   private readonly listeners = new Set<ChangeListener>();
 
-  /** `timeLimitSec` : durée choisie par le joueur, utilisée si le niveau n'impose pas la sienne. */
+  /**
+   * `timeLimitSec` : durée choisie par le joueur, utilisée si le niveau n'impose pas la sienne.
+   * `powers` : pouvoirs débloqués par la sauvegarde (voir `unlockedPowers`).
+   */
   constructor(
     readonly level: LevelDef,
     timeLimitSec: number,
+    private readonly powers: readonly PowerId[] = [],
   ) {
     this.timeLimitSec = level.timeLimitSec ?? timeLimitSec;
-    this.current = createState(level, 1, this.timeLimitSec);
+    this.current = createState(level, 1, this.timeLimitSec, powers);
   }
 
   get state(): GameState {
@@ -36,8 +43,11 @@ export class LocalSession implements Session {
   }
 
   setIntent(dir: Dir | null): void {
-    this.held = dir;
-    if (dir !== null) this.pending = dir;
+    receiveInput(this.input, dir, null, ++this.seq);
+  }
+
+  usePower(power: PowerId): void {
+    receiveInput(this.input, null, power, ++this.seq);
   }
 
   update(deltaMs: number): void {
@@ -53,12 +63,8 @@ export class LocalSession implements Session {
   }
 
   private tick(): void {
-    const me = this.current.players[this.localPlayer]!;
-    // step décrémente la recharge avant de tester cooldown === 0.
-    const canMove = me.alive && me.cooldown <= 1;
-    const intent = this.pending ?? this.held;
-    if (canMove) this.pending = null;
-    const { state, events } = step(this.level, this.current, [intent]);
+    const { dir, power } = takeInput(this.input, this.current.players[this.localPlayer]!);
+    const { state, events } = step(this.level, this.current, [dir], [power]);
     this.current = state;
     this.emit(events);
   }
@@ -71,9 +77,11 @@ export class LocalSession implements Session {
   }
 
   restart(): void {
-    this.current = createState(this.level, 1, this.timeLimitSec);
+    this.current = createState(this.level, 1, this.timeLimitSec, this.powers);
     this.accMs = 0;
-    this.pending = null;
+    // La touche maintenue reste ; ce qui attendait est oublié.
+    this.input.dir = null;
+    this.input.power = null;
     this.emit([]);
   }
 

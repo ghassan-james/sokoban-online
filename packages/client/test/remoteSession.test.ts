@@ -539,3 +539,60 @@ describe('RemoteSession sur réseau simulé', () => {
     }
   });
 });
+
+describe('RemoteSession : pouvoirs', () => {
+  // Joueur 1 en (3,1), regard à droite vers la caisse (4,1) ; joueur 2 en bas à gauche.
+  const POWERS = parseLevel(
+    'test/pouvoirs',
+    ['name: P', 'world: classique', 'powers: aimant=2', '---', '########', '#  @$ .#', '#2     #', '########'].join('\n'),
+  );
+  const start = (): GameState => {
+    const s = createState(POWERS, 2, 180, ['aimant']);
+    return { ...s, players: s.players.map((p) => (p.id === 0 ? { ...p, facing: 'right' as const } : p)) };
+  };
+
+  it("l'état de départ a les charges des pouvoirs de la partie", () => {
+    const { room } = fakeRoom();
+    expect(new RemoteSession(room, POWERS, 0, 2).state.players[0]!.charges.aimant).toBe(0);
+    const s = new RemoteSession(room, POWERS, 0, 2, undefined, 180, ['aimant']);
+    expect(s.state).toEqual(createState(POWERS, 2, 180, ['aimant']));
+  });
+
+  it('usePower envoie le pouvoir (avec la direction maintenue), à chaque appel', () => {
+    const { room } = fakeRoom();
+    const s = new RemoteSession(room, POWERS, 0, 2);
+    s.setIntent('up');
+    s.usePower('aimant');
+    s.usePower('aimant');
+    expect(room.send.mock.calls.map((c) => c[1])).toEqual([
+      { dir: 'up', seq: 1 },
+      { dir: 'up', power: 'aimant', seq: 2 },
+      { dir: 'up', power: 'aimant', seq: 3 },
+    ]);
+    // Le pouvoir ne compte pas comme un changement de direction.
+    s.setIntent('up');
+    expect(room.send).toHaveBeenCalledTimes(3);
+    const spectator = fakeRoom();
+    new RemoteSession(spectator.room, POWERS, -1, 2).usePower('aimant');
+    expect(spectator.room.send).not.toHaveBeenCalled();
+  });
+
+  it('le pouvoir est prédit tout de suite, puis jamais rejoué une fois accusé', () => {
+    let now = 0;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, POWERS, 0, 2, () => now, 180, ['aimant']);
+    emit('state', { state: start(), events: [], acks: [0, 0] });
+    s.usePower('aimant'); // seq 1
+    now += TICK_MS * 3;
+    s.update(TICK_MS * 3);
+    expect(s.state.players[0]).toMatchObject({ x: 2, y: 1 });
+    expect(s.state.players[0]!.charges.aimant).toBe(1);
+    // Le serveur l'a appliqué et accusé : la prédiction repart de là sans le rejouer.
+    const used = step(POWERS, start(), [null, null], ['aimant', null]).state;
+    emit('state', { state: used, events: [], acks: [1, 0] });
+    expect(s.pendingCount).toBe(0);
+    expect(s.state.players[0]).toMatchObject({ x: 2, y: 1 });
+    expect(s.state.players[0]!.charges.aimant).toBe(1);
+    expect(s.state.boxes[0]).toMatchObject({ x: 3, y: 1 });
+  });
+});

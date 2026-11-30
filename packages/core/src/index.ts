@@ -21,4 +21,6 @@ export { applyUndo } from './mechanics';
 export * from './protocol';
 export { nextLevelId, unlockedAfterWin } from './progression';
 export * from './avatar';
-export { POWER_UNLOCK_LEVEL, unlockedPowers, levelCharges } from './powers';
+export { POWER_UNLOCK_LEVEL, unlockedPowers, levelCharges, isPowerId, parsePowers } from './powers';
+export { canActNext, emptyInput, receiveInput, takeInput, waitingSeq } from './intents';
+export type { InputBuffer } from './intents';

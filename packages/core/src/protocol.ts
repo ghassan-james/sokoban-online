@@ -2,7 +2,7 @@
 // Les messages circulent en JSON simple (pas de synchronisation @colyseus/schema).
 
 import type { AvatarConfig } from './avatar';
-import type { Dir, GameEvent, GameState } from './types';
+import type { Dir, GameEvent, GameState, PowerId } from './types';
 
 /** Nom de la salle Colyseus. */
 export const COOP_ROOM_NAME = 'coop';
@@ -52,7 +52,14 @@ export interface ChooseLevelMessage {
 }
 export type StartMessage = Record<string, never>;
 export interface IntentMessage {
+  /** Direction maintenue (null : relâchée). Ignorée quand `power` est un pouvoir. */
   dir: Dir | null;
+  /**
+   * Pouvoir à utiliser une fois (dans la direction où le joueur regarde). Le message est alors
+   * une action seule : la direction maintenue ne change pas. Absent ou null : simple direction.
+   * Une valeur inconnue fait ignorer tout le message.
+   */
+  power?: PowerId | null;
   /**
    * Numéro de l'intention : entier >= 1, strictement croissant par client (repart de 1 à chaque
    * message 'level'). Le serveur ignore tout message dont le `seq` n'est pas supérieur au dernier reçu.
@@ -93,6 +100,8 @@ export interface LevelMessage {
   names: string[];
   /** Personnages des joueurs de la partie, par index dans `GameState.players`. */
   avatars: AvatarConfig[];
+  /** Pouvoirs débloqués par l'hôte pour cette partie (ceux de `GameState.powers`). */
+  powers: PowerId[];
 }
 
 export interface StateMessage {
@@ -101,13 +110,14 @@ export interface StateMessage {
   /**
    * `acks[i]` = plus grand `seq` du joueur i dont l'effet est pris en compte par l'état envoyé
    * (0 si aucun). Règle exacte : un message reçu entre deux ticks est acquitté au tick suivant,
-   * sauf si une direction non nulle en attente n'a pas pu être consommée (recharge en cours) :
-   * tant qu'elle attend, `acks[i]` reste à `seq - 1` de cette direction. Ne décroît jamais ;
+   * sauf si une entrée en attente (direction non nulle ou pouvoir, voir `InputBuffer`) n'a pas pu
+   * être consommée (recharge, glissade) : tant qu'elle attend, `acks[i]` reste à `seq - 1` de la
+   * plus ancienne entrée en attente. Ne décroît jamais ;
    * remis à 0 à chaque (re)démarrage de niveau. Un client peut donc rejouer localement
    * les intentions de `seq > acks[i]`. Conséquence côté client : après un recalage sur un état
    * serveur, la dernière intention de `seq <= acks[i]` reste la direction maintenue du joueur
    * (elle n'est pas « consommée » au sens d'effacée) ; seules les intentions de `seq > acks[i]`
-   * sont rejouées.
+   * sont rejouées. Un pouvoir accusé, lui, a été utilisé (ou a échoué) : il n'est plus rejoué.
    */
   acks: number[];
 }

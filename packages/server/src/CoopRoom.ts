@@ -12,21 +12,28 @@ import {
   COOP_TIME_CHOICES_SEC,
   createState,
   DIRS,
+  emptyInput,
   ERRORS,
+  isPowerId,
   MAX_NAME_LENGTH,
   nextLevelId,
   NOT_ENOUGH_PLAYERS_RESTART_MS,
+  receiveInput,
   RECONNECTION_SECONDS,
   sanitizeAvatar,
   step,
+  takeInput,
   TICK_MS,
   unlockedAfterWin,
+  unlockedPowers,
+  waitingSeq,
 } from '@sokoban/core';
 import type {
   AvatarConfig,
   Dir,
   GameState,
   GameStatus,
+  InputBuffer,
   LevelDef,
   LevelMessage,
   LobbyMessage,
@@ -87,18 +94,14 @@ interface Game {
   state: GameState;
   /** gameSlots[i] = emplacement de salle du joueur i de la partie. */
   gameSlots: number[];
-  /** Touche maintenue par joueur de la partie. */
-  held: (Dir | null)[];
-  /** Dernière direction reçue, gardée jusqu'au prochain tick où le joueur peut bouger. */
-  pending: (Dir | null)[];
+  /** Entrées de chaque joueur de la partie (direction maintenue, direction collante, pouvoir). */
+  inputs: InputBuffer[];
   /** `seq` du dernier message d'intention accepté, par joueur (0 : aucun). */
   lastSeq: number[];
-  /** `seq` du message qui a posé la direction en attente (`pending`). */
-  pendingSeq: number[];
   /**
    * Accusés envoyés dans chaque 'state' : seq du dernier message pris en compte par un tick
-   * complet. Un message reçu avant un tick y est acquitté, sauf une direction en attente que la
-   * recharge empêche de consommer : alors on n'acquitte que `pendingSeq - 1`. Jamais décroissant.
+   * complet. Un message reçu avant un tick y est acquitté, sauf une entrée que la recharge (ou
+   * une glissade) empêche de consommer : alors on n'acquitte que `waitingSeq - 1`. Jamais décroissant.
    */
   acks: number[];
   /** sessionId des votants pour le redémarrage. */
@@ -208,6 +211,7 @@ export class CoopRoom extends Room {
         yourIndex: game.gameSlots.indexOf(index), // -1 = spectateur
         names: this.gameNames(game.gameSlots),
         avatars: this.gameAvatars(game.gameSlots),
+        powers: [...game.state.powers],
       };
       client.send('level', msg);
     }
@@ -266,17 +270,16 @@ export class CoopRoom extends Room {
     if (!game || !isRecord(msg)) return;
     const dir = msg.dir;
     if (dir !== null && !(typeof dir === 'string' && (DIRS as readonly string[]).includes(dir))) return;
+    const power = msg.power ?? null;
+    if (power !== null && !isPowerId(power)) return;
     const seq = msg.seq;
     if (typeof seq !== 'number' || !Number.isInteger(seq) || seq < 1) return;
     const gameIndex = game.gameSlots.indexOf(this.slotIndexOf(client));
     if (gameIndex < 0) return;
     if (seq <= game.lastSeq[gameIndex]!) return;
     game.lastSeq[gameIndex] = seq;
-    game.held[gameIndex] = dir as Dir | null;
-    if (dir !== null) {
-      game.pending[gameIndex] = dir as Dir;
-      game.pendingSeq[gameIndex] = seq;
-    }
+    // Un pouvoir non débloqué ou sans charge échoue dans step (événement `blocked`).
+    receiveInput(game.inputs[gameIndex]!, dir as Dir | null, power, seq);
   }
 
   private handleRestartVote(client: Client): void {
@@ -301,14 +304,14 @@ export class CoopRoom extends Room {
       return;
     }
     const playerCount = gameSlots.length as 1 | 2 | 3 | 4;
+    // Tous les joueurs ont les pouvoirs débloqués par l'hôte (progression de la salle).
+    const powers = unlockedPowers(this.unlockedMain);
     this.game = {
       level,
-      state: createState(level, playerCount, this.timeLimitSec),
+      state: createState(level, playerCount, this.timeLimitSec, powers),
       gameSlots,
-      held: gameSlots.map(() => null),
-      pending: gameSlots.map(() => null),
+      inputs: gameSlots.map(() => emptyInput()),
       lastSeq: gameSlots.map(() => 0),
-      pendingSeq: gameSlots.map(() => 0),
       acks: gameSlots.map(() => 0),
       votes: new Set(),
     };
@@ -316,11 +319,11 @@ export class CoopRoom extends Room {
     const names = this.gameNames(gameSlots);
     const avatars = this.gameAvatars(gameSlots);
     gameSlots.forEach((slotIndex, yourIndex) => {
-      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex, names, avatars };
+      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex, names, avatars, powers: [...powers] };
       this.slots[slotIndex]!.client.send('level', msg);
     });
     for (const slotIndex of spectators) {
-      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex: -1, names, avatars };
+      const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex: -1, names, avatars, powers: [...powers] };
       this.slots[slotIndex]!.client.send('level', msg);
     }
     this.setTimestep(() => this.guarded('tick', () => this.tick()), TICK_MS);
@@ -329,24 +332,25 @@ export class CoopRoom extends Room {
   private tick(): void {
     const game = this.game;
     if (!game || this.phase !== 'playing') return;
-    const intents = game.state.players.map((p, i) => {
-      // step décrémente la recharge avant de tester cooldown === 0.
-      const canMove = p.alive && p.cooldown <= 1;
-      const intent = game.pending[i] ?? game.held[i] ?? null;
-      if (canMove) game.pending[i] = null;
-      return intent;
-    });
-    const { state, events } = step(game.level, game.state, intents);
+    // Même consommation des entrées que le solo et la prédiction (InputBuffer).
+    const taken = game.state.players.map((p, i) => takeInput(game.inputs[i]!, p));
+    const { state, events } = step(
+      game.level,
+      game.state,
+      taken.map((t) => t.dir),
+      taken.map((t) => t.power),
+    );
     game.state = state;
     game.acks = game.acks.map((prev, i) => {
-      const waiting = game.pending[i] !== null; // direction non consommée (recharge en cours)
-      return Math.max(prev, waiting ? game.pendingSeq[i]! - 1 : game.lastSeq[i]!);
+      const waiting = waitingSeq(game.inputs[i]!); // entrée non consommée (recharge, glissade)
+      return Math.max(prev, waiting !== null ? waiting - 1 : game.lastSeq[i]!);
     });
     const msg: StateMessage = { state, events, acks: [...game.acks] };
     this.broadcast('state', msg);
 
-    // Le moteur déclare « pas assez de joueurs » par une défaite dédiée : on recommence le niveau.
-    const notEnough = events.some((e) => e.type === 'lost' && e.reason === 'notEnoughPlayers');
+    // Le moteur déclare « pas assez de joueurs » par une défaite dédiée : on recommence le niveau
+    // (une mort « solo » ne devrait pas arriver dans une salle, mais elle recommence aussi).
+    const notEnough = events.some((e) => e.type === 'lost' && (e.reason === 'notEnoughPlayers' || e.reason === 'death'));
     if (notEnough) {
       this.phase = 'restarting';
       this.setTimestep();
@@ -421,18 +425,24 @@ export class CoopRoom extends Room {
     }
   }
 
-  /** Le joueur de cet emplacement devient un fantôme (il n'occupe plus de case). */
+  /**
+   * Le joueur de cet emplacement devient un fantôme parti (`gone`) : il n'occupe plus de case et
+   * aucun cœur ne le ramène (il reprend sa place au prochain redémarrage du niveau).
+   */
   private killPlayerOfSlot(slotIndex: number): void {
     const game = this.game;
     if (!game) return;
     const gameIndex = game.gameSlots.indexOf(slotIndex);
     if (gameIndex < 0) return;
-    game.held[gameIndex] = null;
-    game.pending[gameIndex] = null;
+    game.inputs[gameIndex] = emptyInput();
     game.acks[gameIndex] = game.lastSeq[gameIndex]!;
     game.state = {
       ...game.state,
-      players: game.state.players.map((p) => (p.id === gameIndex ? { ...p, alive: false } : p)),
+      players: game.state.players.map((p) => {
+        if (p.id !== gameIndex) return p;
+        const { slide: _slide, ...rest } = p;
+        return { ...rest, alive: false, cooldown: 0, gone: true as const };
+      }),
     };
   }
 

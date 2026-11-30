@@ -100,4 +100,37 @@ describe('LocalSession', () => {
     s.update(1000);
     expect(s.state.tick).toBe(tick);
   });
+
+  it('reçoit les charges des pouvoirs débloqués (aucune par défaut)', () => {
+    const l = parseLevel('test/p', ['name: P', 'world: classique', 'powers: aimant=2', '---', '#######', '#@ $.#', '#######'].join('\n'));
+    expect(new LocalSession(l, 180).state.players[0]!.charges.aimant).toBe(0);
+    expect(new LocalSession(l, 180, ['aimant']).state.players[0]!.charges.aimant).toBe(2);
+  });
+
+  it('usePower : le pouvoir sert une seule fois, dès que le joueur peut agir', () => {
+    const l = parseLevel('test/p', ['name: P', 'world: classique', 'powers: aimant=2', '---', '########', '#  @$.#', '########'].join('\n'));
+    const s = new LocalSession(l, 180, ['aimant']);
+    s.setIntent('right'); // caisse devant : il se tourne seulement
+    s.setIntent(null);
+    s.update(TICK_MS);
+    expect(s.state.players[0]).toMatchObject({ x: 3, facing: 'right' });
+    s.usePower('aimant'); // en recharge : gardé
+    s.update(TICK_MS * 12);
+    expect(s.state.players[0]).toMatchObject({ x: 2 });
+    expect(s.state.boxes[0]).toMatchObject({ x: 3 });
+    expect(s.state.players[0]!.charges.aimant).toBe(1);
+  });
+
+  it('un appui pendant une glissade est gardé jusqu’à la fin de la glissade', () => {
+    const l = parseLevel('test/glace', ['name: G', 'world: classique', '---', '########', '#@===  #', '#  $.  #', '########'].join('\n'));
+    const s = new LocalSession(l, 180);
+    s.setIntent('right');
+    s.setIntent(null);
+    s.update(TICK_MS * 2); // en pleine glissade
+    expect(s.state.players[0]!.slide).toBe('right');
+    s.setIntent('down');
+    s.setIntent(null);
+    s.update(TICK_MS * 10);
+    expect(s.state.players[0]).toMatchObject({ x: 5, y: 2 });
+  });
 });

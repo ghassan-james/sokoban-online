@@ -121,3 +121,43 @@ describe('estimateAheadTicks', () => {
     expect(estimateAheadTicks(Number.NaN)).toBe(0);
   });
 });
+
+describe('predict : pouvoirs et glissades', () => {
+  // Joueur 1 en (3,1) devant une caisse (4,1) ; assez de place derrière lui pour tirer deux fois.
+  const POWERS = parseLevel(
+    'test/pouvoirs',
+    ['name: P', 'world: classique', 'powers: aimant=2', '---', '########', '#  @$ .#', '#2     #', '########'].join('\n'),
+  );
+  const facingRight = (s: GameState): GameState => ({
+    ...s,
+    players: s.players.map((p) => (p.id === 0 ? { ...p, facing: 'right' as const } : p)),
+  });
+  const power = (seq: number, atTick = 0): PendingIntent => ({ seq, dir: null, power: 'aimant', sentAt: 0, atTick });
+
+  it('rejoue un pouvoir une seule fois (pas collant)', () => {
+    const server = facingRight(createState(POWERS, 2, 180, ['aimant']));
+    const out = predict(POWERS, server, 0, [power(1)], [null, null], 12);
+    expect(out.players[0]).toMatchObject({ x: 2, y: 1 });
+    expect(out.boxes[0]).toMatchObject({ x: 3, y: 1 });
+    expect(out.players[0]!.charges.aimant).toBe(1);
+  });
+
+  it('un pouvoir demandé pendant la recharge part dès que le joueur peut agir', () => {
+    const server = facingRight(createState(POWERS, 2, 180, ['aimant']));
+    const busy: GameState = { ...server, players: server.players.map((p) => (p.id === 0 ? { ...p, cooldown: 4 } : p)) };
+    expect(predict(POWERS, busy, 0, [power(1)], [null, null], 3).players[0]).toMatchObject({ x: 3, y: 1 });
+    expect(predict(POWERS, busy, 0, [power(1)], [null, null], 4).players[0]).toMatchObject({ x: 2, y: 1 });
+  });
+
+  it('un appui pendant une glissade est gardé jusqu’à la fin de la glissade', () => {
+    const ICE = parseLevel(
+      'test/glace',
+      ['name: G', 'world: classique', '---', '########', '#@===  #', '#  $.  #', '########'].join('\n'),
+    );
+    const server = createState(ICE, 1, 180);
+    // Pas à droite (glissade jusqu'en (5,1)), puis `bas` tapé en pleine glissade (tick 3).
+    const pending = [intent(1, 'right'), intent(2, null, 2), intent(3, 'down', 3), intent(4, null, 3)];
+    const out = predict(ICE, server, 0, pending, [null], 12);
+    expect(out.players[0]).toMatchObject({ x: 5, y: 2 });
+  });
+});

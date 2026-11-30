@@ -175,6 +175,8 @@ export interface PlayerState {
   undos: number;
   /** Glisse sur la glace dans cette direction : il ne peut rien faire d'autre (absent = libre). */
   slide?: Dir;
+  /** Joueur parti (déconnecté en coop) : fantôme qu'aucun cœur ne ramène (absent = présent). */
+  gone?: true;
 }
 
 export type GameStatus = 'playing' | 'won' | 'lost';

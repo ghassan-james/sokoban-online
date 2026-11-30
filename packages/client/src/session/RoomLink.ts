@@ -140,7 +140,7 @@ export function lobbyOrder(lobby: LobbyMessage): LobbyPlayer[] {
 
 /** Pseudo de chaque joueur de la partie : envoyés par le serveur, sinon déduits de la salle. */
 export function gamePlayerNames(
-  level: Omit<LevelMessage, 'names' | 'avatars'> & { names?: readonly string[] },
+  level: Omit<LevelMessage, 'names' | 'avatars' | 'powers'> & { names?: readonly string[] },
   lobby: LobbyMessage | null,
 ): string[] {
   const order = lobby ? lobbyOrder(lobby) : [];

@@ -6,7 +6,7 @@
 // attendent ; un nouveau 'level' fait entrer tout le monde dans la partie suivante.
 
 import * as Phaser from 'phaser';
-import { AVATAR_PRESETS, DEFAULT_AVATAR, nextLevelId } from '@sokoban/core';
+import { AVATAR_PRESETS, DEFAULT_AVATAR, nextLevelId, parsePowers, unlockedPowers } from '@sokoban/core';
 import type { AvatarConfig, ErrorMessage, GameEvent, GameState, LevelMessage, VotesMessage } from '@sokoban/core';
 import { dpadReserve, InputController, type PadButton } from '../input';
 import { computeBoardLayout } from '../layout';
@@ -94,10 +94,14 @@ export class GameScene extends Phaser.Scene {
       this.avatars = gamePlayerAvatars(level, link.lobby);
       // Niveau inconnu de ce client (versions différentes) : plateau de secours, create() repart au menu.
       const def = getLevel(hasLevel(level.levelId) ? level.levelId : 'coop/001');
-      this.session = new RemoteSession(link, def, level.yourIndex, level.playerCount, undefined, link.lobby?.timeLimitSec);
+      // Pouvoirs de la partie : ceux de l'hôte, envoyés par le serveur (validés : autre version possible).
+      const powers = parsePowers(level.powers);
+      this.session = new RemoteSession(link, def, level.yourIndex, level.playerCount, undefined, link.lobby?.timeLimitSec, powers);
     } else {
       this.online = null;
-      this.session = new LocalSession(getLevel(data.levelId), loadSave().timeLimitSec);
+      const save = loadSave();
+      // Pouvoirs débloqués par la progression solo (section 7).
+      this.session = new LocalSession(getLevel(data.levelId), save.timeLimitSec, unlockedPowers(save.unlockedMain));
       // Solo : son propre personnage (les éventuels autres départs prennent des personnages tout faits).
       const mine = loadAvatar() ?? DEFAULT_AVATAR;
       this.avatars = this.session.state.players.map((_, i) => (i === 0 ? mine : AVATAR_PRESETS[i % AVATAR_PRESETS.length]!.avatar));

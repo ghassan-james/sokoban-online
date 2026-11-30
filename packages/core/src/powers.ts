@@ -17,6 +17,15 @@ export function unlockedPowers(unlockedMain: number): PowerId[] {
   return POWER_IDS.filter((p) => unlockedMain >= POWER_UNLOCK_LEVEL[p]);
 }
 
+export function isPowerId(v: unknown): v is PowerId {
+  return typeof v === 'string' && (POWER_IDS as readonly string[]).includes(v);
+}
+
+/** Liste de pouvoirs reçue du réseau : seulement les pouvoirs connus, sans doublon, dans l'ordre de POWER_IDS. */
+export function parsePowers(raw: unknown): PowerId[] {
+  return Array.isArray(raw) ? POWER_IDS.filter((p) => raw.includes(p)) : [];
+}
+
 /** Charges de chaque pouvoir dans ce niveau : en-tête `powers:`, sinon valeur par défaut de son monde. */
 export function levelCharges(level: LevelDef): Record<PowerId, number> {
   const w = WORLDS.indexOf(level.world);

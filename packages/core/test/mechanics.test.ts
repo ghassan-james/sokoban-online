@@ -345,6 +345,27 @@ describe('objets', () => {
     expect(r.state.status).toBe('playing');
   });
 
+  it('cœur : ne ramène pas un joueur parti (déconnecté), le garde pour un autre', () => {
+    const l = lvl('##########\n#@h2  3$.#\n##########');
+    const s = createState(l, 3, 60);
+    const gone: GameState = {
+      ...s,
+      players: s.players.map((p) => (p.id === 1 ? { ...p, alive: false, gone: true } : p)),
+    };
+    const r = step(l, gone, ['right', null, null]);
+    expect(r.events.some((e) => e.type === 'revived')).toBe(false);
+    expect(r.state.players[1]).toMatchObject({ alive: false, gone: true });
+    expect(r.state.players[0]!.hearts).toBe(1);
+    // Le cœur sert ensuite au premier vrai fantôme.
+    const dead: GameState = {
+      ...r.state,
+      players: r.state.players.map((p) => (p.id === 2 ? { ...p, alive: false } : p)),
+    };
+    const r2 = step(l, dead, [null, null, null]);
+    expect(r2.events).toContainEqual({ type: 'revived', player: 2, by: 0 });
+    expect(r2.state.players[1]!.alive).toBe(false);
+  });
+
   it('cœur : gardé tant que personne n’est mort', () => {
     const l = lvl('#########\n#@h2  $.#\n#########');
     const r = step(l, createState(l, 2, 60), ['right', null]);

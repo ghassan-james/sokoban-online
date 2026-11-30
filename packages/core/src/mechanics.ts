@@ -269,9 +269,10 @@ export function afterMoves(work: TickWork): void {
   work.items = remaining;
 
   // 4. Résurrections (coop) : fantômes par id croissant, porteurs par id croissant.
+  // Un joueur parti (déconnecté) n'est jamais ramené : ce serait un corps immobile.
   if (work.playerCount > 1) {
     for (const ghost of work.players) {
-      if (ghost.alive) continue;
+      if (ghost.alive || ghost.gone) continue;
       for (const carrier of work.players) {
         if (!carrier.alive || carrier.hearts <= 0) continue;
         const cell = safeNeighbour(work, carrier);

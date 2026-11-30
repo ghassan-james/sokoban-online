@@ -4,6 +4,7 @@ import type { Room as SDKRoom } from '@colyseus/sdk';
 import {
   AVATAR_PRESETS,
   ERRORS,
+  parseLevel,
   ROOM_CODE_ALPHABET,
   type AvatarConfig,
   type CreateOptions,
@@ -16,6 +17,7 @@ import {
 } from '@sokoban/core';
 import { createGameServer } from '../src/app';
 import { CoopRoom, pickGameSlots, progressAfterGame } from '../src/CoopRoom';
+import { getLevels } from '../src/levels';
 import { generateRoomCode } from '../src/roomCode';
 
 // --- Boîte de réception : mémorise tous les messages d'une connexion ---------
@@ -220,8 +222,8 @@ describe('CoopRoom', () => {
     const la = await ia.next<LevelMessage>('level');
     const lb = await ib.next<LevelMessage>('level');
     const avatars = [AVATAR_PRESETS[0]!.avatar, AVATAR_PRESETS[1]!.avatar];
-    expect(la).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 0, names: ['Alice', 'Bob'], avatars });
-    expect(lb).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 1, names: ['Alice', 'Bob'], avatars });
+    expect(la).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 0, names: ['Alice', 'Bob'], avatars, powers: [] });
+    expect(lb).toEqual({ levelId: 'coop/001', playerCount: 2, yourIndex: 1, names: ['Alice', 'Bob'], avatars, powers: [] });
 
     const s1 = await ia.next<StateMessage>('state');
     const s2 = await ia.next<StateMessage>('state');
@@ -374,6 +376,102 @@ describe('CoopRoom', () => {
     await ia.next<StateMessage>('state', (m) => m.acks[0] === 1);
   });
 
+  it("pouvoirs : ceux débloqués par l'hôte, dans 'level' et dans l'état", async () => {
+    const startWith = async (unlockedMain: number) => {
+      const { room: a, box: ia } = await createRoom({ ...hostOptions, unlockedMain });
+      await ia.next<LobbyMessage>('lobby');
+      const { room: b } = await joinRoom(a.roomId, 'Bob');
+      await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+      a.send('start', {});
+      const level = await ia.next<LevelMessage>('level');
+      const st = await ia.next<StateMessage>('state');
+      void b;
+      return { level, st };
+    };
+    const none = await startWith(3);
+    expect(none.level.powers).toEqual([]);
+    expect(none.st.state.powers).toEqual([]);
+    const two = await startWith(61);
+    expect(two.level.powers).toEqual(['aimant', 'double']);
+    expect(two.st.state.powers).toEqual(['aimant', 'double']);
+  });
+
+  it("un pouvoir s'utilise une seule fois, au tick où le joueur peut agir, puis est acquitté", async () => {
+    const id = 'coop/zz-pouvoir';
+    const grid = ['########', '# @$ .2#', '########'];
+    getLevels().set(id, parseLevel(id, ['name: t', 'world: classique', 'powers: aimant=2', '---', ...grid].join('\n')));
+    try {
+      const { room: a, box: ia } = await createRoom({ ...hostOptions, unlockedMain: 140 });
+      await ia.next<LobbyMessage>('lobby');
+      const { room: b } = await joinRoom(a.roomId, 'Bob');
+      await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+      a.send('chooseLevel', { levelId: id });
+      await ia.next<LobbyMessage>('lobby', (m) => m.levelId === id);
+      a.send('start', {});
+      await ia.next<LevelMessage>('level');
+      // Se tourner vers la caisse (elle est juste à droite) : pas de déplacement.
+      a.send('intent', { dir: 'right', seq: 1 });
+      a.send('intent', { dir: null, seq: 2 });
+      const turned = await ia.next<StateMessage>('state', (m) => m.state.players[0]!.facing === 'right');
+      expect(turned.state.players[0]!.cooldown).toBeGreaterThan(1);
+      // Demandé pendant la recharge : retenu (non acquitté) puis utilisé dès que possible.
+      a.send('intent', { dir: null, power: 'aimant', seq: 3 });
+      let used: StateMessage | null = null;
+      for (let i = 0; i < 8 && !used; i++) {
+        const m = await ia.next<StateMessage>('state');
+        if (m.events.some((e) => e.type === 'powerUsed')) used = m;
+        else expect(m.acks[0]).toBeLessThanOrEqual(2);
+      }
+      expect(used!.events).toContainEqual({ type: 'powerUsed', player: 0, power: 'aimant' });
+      expect(used!.acks[0]).toBe(3);
+      expect(used!.state.players[0]).toMatchObject({ x: 1, y: 1 });
+      expect(used!.state.boxes[0]).toMatchObject({ x: 2, y: 1 });
+      expect(used!.state.players[0]!.charges.aimant).toBe(1);
+      // Pas collant : rien ne se reproduit ensuite.
+      for (let i = 0; i < 6; i++) {
+        const m = await ia.next<StateMessage>('state');
+        expect(m.events.some((e) => e.type === 'powerUsed' || e.type === 'blocked')).toBe(false);
+        expect(m.state.players[0]!.charges.aimant).toBe(1);
+      }
+      // Pouvoir inconnu : tout le message est ignoré.
+      a.send('intent', { dir: 'left', power: 'laser', seq: 4 });
+      for (let i = 0; i < 4; i++) expect((await ia.next<StateMessage>('state')).acks[0]).toBe(3);
+      void b;
+    } finally {
+      getLevels().delete(id);
+    }
+  });
+
+  it('mort dans la lave sans assez de vivants → notEnoughPlayers puis redémarrage, tout le monde vivant', async () => {
+    CoopRoom.restartDelayMs = 200;
+    const id = 'coop/zz-lave';
+    // Caisse lourde (2 joueurs) : un mort suffit à rendre le niveau impossible.
+    const grid = ['#########', '#~@  A.2#', '#########'];
+    getLevels().set(id, parseLevel(id, ['name: t', 'world: classique', '---', ...grid].join('\n')));
+    try {
+      const { room: a, box: ia } = await createRoom();
+      await ia.next<LobbyMessage>('lobby');
+      const { room: b } = await joinRoom(a.roomId, 'Bob');
+      await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+      a.send('chooseLevel', { levelId: id });
+      await ia.next<LobbyMessage>('lobby', (m) => m.levelId === id);
+      a.send('start', {});
+      await ia.next<LevelMessage>('level');
+      a.send('intent', { dir: 'left', seq: 1 });
+      a.send('intent', { dir: null, seq: 2 });
+      const died = await ia.next<StateMessage>('state', (m) => m.events.some((e) => e.type === 'died'));
+      expect(died.events).toContainEqual({ type: 'died', player: 0, cause: 'lava' });
+      expect(died.events).toContainEqual({ type: 'lost', reason: 'notEnoughPlayers' });
+      await ia.next('notEnoughPlayers');
+      expect((await ia.next<LevelMessage>('level')).levelId).toBe(id);
+      const s = await ia.next<StateMessage>('state', (m) => m.state.tick === 1);
+      expect(s.state.players.every((p) => p.alive)).toBe(true);
+      void b;
+    } finally {
+      getLevels().delete(id);
+    }
+  });
+
   it("une direction inconnue ('nord') est ignorée", async () => {
     const { a, ia } = await startedCoop();
     await ia.next<StateMessage>('state');
@@ -387,6 +485,8 @@ describe('CoopRoom', () => {
     await b.leave();
     const ghost = await ia.next<StateMessage>('state', (m) => m.state.players[1]!.alive === false);
     expect(ghost.state.players[0]!.alive).toBe(true);
+    // Parti : aucun cœur ne le ramènera.
+    expect(ghost.state.players[1]!.gone).toBe(true);
     await ia.next('notEnoughPlayers');
   });
 
@@ -538,6 +638,7 @@ describe('CoopRoom à 3', () => {
       yourIndex: 2,
       names: ['Alice', 'Bob', 'Carol'],
       avatars: [0, 1, 2].map((i) => AVATAR_PRESETS[i]!.avatar),
+      powers: [],
     });
 
     // Coupure de C sans reconnexion automatique : on se reconnectera à la main plus tard.
@@ -555,6 +656,7 @@ describe('CoopRoom à 3', () => {
       yourIndex: 0,
       names: ['Alice', 'Bob'],
       avatars: [0, 1].map((i) => AVATAR_PRESETS[i]!.avatar),
+      powers: [],
     });
     await ib.next<LevelMessage>('level', (m) => m.playerCount === 2);
 
@@ -566,6 +668,7 @@ describe('CoopRoom à 3', () => {
       yourIndex: -1,
       names: ['Alice', 'Bob'],
       avatars: [0, 1].map((i) => AVATAR_PRESETS[i]!.avatar),
+      powers: [],
     });
     const s = await ic2.next<StateMessage>('state');
     expect(s.state.players).toHaveLength(2);

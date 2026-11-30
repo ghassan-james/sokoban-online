@@ -6,7 +6,7 @@
 // sont exposés à part, interpolés entre états serveur reçus (`othersView`).
 
 import { COOP_DEFAULT_TIME_LIMIT_SEC, createState, TICK_MS } from '@sokoban/core';
-import type { Dir, GameEvent, GameState, IntentMessage, LevelDef, StateMessage } from '@sokoban/core';
+import type { Dir, GameEvent, GameState, IntentMessage, LevelDef, PowerId, StateMessage } from '@sokoban/core';
 import type { ChangeListener, Session } from './Session';
 import { MAX_ESTIMATED_AHEAD_TICKS, predict, type PendingIntent } from './prediction';
 
@@ -79,7 +79,7 @@ export class RemoteSession implements Session {
   private seq = 0;
   /** Intentions envoyées et pas encore accusées (seq croissants, atTick non décroissants). */
   private pending: SentIntent[] = [];
-  /** Direction de la dernière intention accusée : toujours maintenue côté serveur. */
+  /** Direction de la dernière intention de direction accusée : toujours maintenue côté serveur. */
   private ackedHeld: Dir | null = null;
   /**
    * Dernières mesures de RTT valides (ms), au plus RTT_WINDOW : délai entre l'envoi d'une
@@ -117,10 +117,12 @@ export class RemoteSession implements Session {
     private readonly clock: Clock = defaultClock,
     /** Temps choisi par l'hôte (null = sans limite), pour l'état de départ avant le premier 'state'. */
     timeLimitSec: number | null = COOP_DEFAULT_TIME_LIMIT_SEC,
+    /** Pouvoirs de la partie (message 'level'), pour l'état de départ avant le premier 'state'. */
+    powers: readonly PowerId[] = [],
   ) {
     const count = Math.min(4, Math.max(1, Math.floor(playerCount))) as 1 | 2 | 3 | 4;
     // Même état de départ que le serveur, en attendant son premier 'state'.
-    this.server = createState(level, count, timeLimitSec);
+    this.server = createState(level, count, timeLimitSec, powers);
     this.current = this.server;
     this.offState = room.onMessage('state', (msg: StateMessage) => this.receive(msg));
     this.offLevel = room.onMessage('level', () => {
@@ -169,16 +171,30 @@ export class RemoteSession implements Session {
   setIntent(dir: Dir | null): void {
     if (this.spectator || dir === this.sentDir) return;
     this.sentDir = dir;
-    const msg: IntentMessage = { dir, seq: ++this.seq };
+    this.send({ dir, seq: ++this.seq });
+  }
+
+  /**
+   * Pouvoir : envoyé une fois (jamais dédoublonné, ce n'est pas un état maintenu). Le message
+   * porte aussi la direction maintenue, que le serveur ignore pour une action.
+   */
+  usePower(power: PowerId): void {
+    if (this.spectator) return;
+    this.send({ dir: this.sentDir ?? null, power, seq: ++this.seq });
+  }
+
+  private send(msg: IntentMessage): void {
     // Le serveur l'appliquera au tick qui suit l'horizon prédit à cet instant (il y sera quand elle arrivera).
     const now = this.clock();
     const horizonNow = this.server.tick + Math.floor(this.leadNow(now) / TICK_MS);
     const prevAt = this.pending.length > 0 ? this.pending[this.pending.length - 1]!.atTick : 0;
     const atTick = Math.max(horizonNow + 1, this.horizonTick + 1, prevAt);
-    // Direction gardée par le serveur jusqu'à la fin de la recharge : accusé retardé, mesure faussée.
+    // Entrée gardée par le serveur jusqu'à la fin de la recharge (ou de la glissade) : accusé
+    // retardé, mesure faussée.
+    const power = msg.power ?? null;
     const me = this.current.players[this.localPlayer];
-    const expectWait = dir !== null && !!me && me.cooldown > 1;
-    this.pending.push({ seq: msg.seq, dir, sentAt: now, atTick, expectWait });
+    const expectWait = (msg.dir !== null || power !== null) && !!me && (me.cooldown > 1 || !!me.slide);
+    this.pending.push({ seq: msg.seq, dir: msg.dir, power, sentAt: now, atTick, expectWait });
     this.room.send('intent', msg);
     // Rien à recalculer : l'intention prend effet au-delà de l'horizon actuel, donc au prochain tick local.
   }
@@ -275,7 +291,9 @@ export class RemoteSession implements Session {
     while (this.pending.length > 0 && this.pending[0]!.seq <= ack) acked.push(this.pending.shift()!);
     if (acked.length > 0) {
       const last = acked[acked.length - 1]!;
-      this.ackedHeld = last.dir;
+      // Un pouvoir ne change pas la direction maintenue.
+      const lastDir = [...acked].reverse().find((i) => !i.power);
+      if (lastDir) this.ackedHeld = lastDir.dir;
       // Une direction retenue par la recharge retarde son accusé et celui des suivantes : pas de mesure.
       const sample = now - last.sentAt;
       if (!acked.some((i) => i.expectWait) && Number.isFinite(sample) && sample >= 0) {
