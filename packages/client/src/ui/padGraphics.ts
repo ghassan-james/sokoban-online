@@ -41,6 +41,11 @@ export function drawArrowPad(g: Phaser.GameObjects.Graphics, side: number, activ
     g.fillStyle(on ? 0x06101c : 0xffffff, on ? 0.9 : 0.8);
     const w = a * (diag ? 0.6 : 0.75);
     g.fillTriangle(cx + ux * a, cy + uy * a, bx - uy * w, by + ux * w, bx + uy * w, by - ux * w);
+    if (diag) {
+      // Petite tige : sans elle, une flèche en biais se lit mal à petite taille.
+      g.lineStyle(Math.max(2, a * 0.32), on ? 0x06101c : 0xffffff, on ? 0.9 : 0.8);
+      g.lineBetween(bx, by, cx - ux * a * 1.1, cy - uy * a * 1.1);
+    }
   }
   g.fillStyle(0x06101c, 0.3);
   g.fillCircle(0, 0, cs * 0.28);
