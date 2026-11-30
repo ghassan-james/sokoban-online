@@ -18,6 +18,7 @@ import {
   MAX_NAME_LENGTH,
   nextLevelId,
   NOT_ENOUGH_PLAYERS_RESTART_MS,
+  onlyClockChanged,
   receiveInput,
   RECONNECTION_SECONDS,
   sanitizeAvatar,
@@ -38,6 +39,7 @@ import type {
   LevelMessage,
   LobbyMessage,
   StateMessage,
+  TickMessage,
   VotesMessage,
 } from '@sokoban/core';
 import { getLevels } from './levels';
@@ -105,6 +107,11 @@ interface Game {
    * une glissade) empêche de consommer : alors on n'acquitte que `waitingSeq - 1`. Jamais décroissant.
    */
   acks: number[];
+  /**
+   * Dernier état envoyé en entier (null : le prochain tick envoie un 'state' complet). Tant que
+   * seul le temps change, on n'envoie qu'un 'tick' (voir TickMessage).
+   */
+  sent: GameState | null;
   /** sessionId des votants pour le redémarrage. */
   votes: Set<string>;
 }
@@ -206,6 +213,8 @@ export class CoopRoom extends Room {
     // et reprend sa place au prochain redémarrage.
     const game = this.game;
     if (game) {
+      // Le revenu n'a pas de base pour les 'tick' : le prochain tick envoie un état complet.
+      game.sent = null;
       const msg: LevelMessage = {
         levelId: this.levelId,
         playerCount: game.state.playerCount,
@@ -314,6 +323,7 @@ export class CoopRoom extends Room {
       inputs: gameSlots.map(() => emptyInput()),
       lastSeq: gameSlots.map(() => 0),
       acks: gameSlots.map(() => 0),
+      sent: null,
       votes: new Set(),
     };
     this.phase = 'playing';
@@ -355,8 +365,15 @@ export class CoopRoom extends Room {
       const waiting = waitingSeq(game.inputs[i]!); // entrée non consommée (recharge, glissade)
       return Math.max(prev, waiting !== null ? waiting - 1 : game.lastSeq[i]!);
     });
-    const msg: StateMessage = { state, events, acks: [...game.acks] };
-    this.broadcast('state', msg);
+    if (events.length === 0 && game.sent && onlyClockChanged(game.sent, state)) {
+      // Personne ne bouge : le temps seul (environ 40 octets au lieu de 350).
+      const tick: TickMessage = { tick: state.tick, ticksLeft: state.ticksLeft, acks: [...game.acks] };
+      this.broadcast('tick', tick);
+    } else {
+      const msg: StateMessage = { state, events, acks: [...game.acks] };
+      this.broadcast('state', msg);
+      game.sent = state;
+    }
 
     // Le moteur déclare « pas assez de joueurs » par une défaite dédiée : on recommence le niveau
     // (une mort « solo » ne devrait pas arriver dans une salle, mais elle recommence aussi).

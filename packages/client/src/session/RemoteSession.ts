@@ -5,8 +5,8 @@
 // nouvel état serveur recale la prédiction (le serveur l'emporte toujours). Les autres joueurs
 // sont exposés à part, interpolés entre états serveur reçus (`othersView`).
 
-import { COOP_DEFAULT_TIME_LIMIT_SEC, createState, TICK_MS } from '@sokoban/core';
-import type { Dir, GameEvent, GameState, IntentMessage, LevelDef, PowerId, StateMessage } from '@sokoban/core';
+import { applyTick, COOP_DEFAULT_TIME_LIMIT_SEC, createState, TICK_MS } from '@sokoban/core';
+import type { Dir, GameEvent, GameState, IntentMessage, LevelDef, PowerId, StateMessage, TickMessage } from '@sokoban/core';
 import type { ChangeListener, Session } from './Session';
 import { MAX_ESTIMATED_AHEAD_TICKS, predict, type PendingIntent } from './prediction';
 import { forcedMoveMs, moveDurationMs, Track } from '../render/motion';
@@ -121,6 +121,7 @@ export class RemoteSession implements Session {
   private stale = false;
   private readonly listeners = new Set<ChangeListener>();
   private readonly offState: () => void;
+  private readonly offTick: () => void;
   private readonly offLevel: () => void;
 
   /** `localPlayer` = -1 : spectateur (voit la partie sans contrôler personne). */
@@ -140,6 +141,11 @@ export class RemoteSession implements Session {
     this.server = createState(level, count, timeLimitSec, powers);
     this.current = this.server;
     this.offState = room.onMessage('state', (msg: StateMessage) => this.receive(msg));
+    // Tick sans changement : le dernier état avec le nouveau temps (rien à faire avant le premier état).
+    this.offTick = room.onMessage('tick', (msg: TickMessage) => {
+      if (!this.synced || typeof msg?.tick !== 'number') return;
+      this.receive({ state: applyTick(this.server, msg), events: [], acks: msg.acks });
+    });
     this.offLevel = room.onMessage('level', () => {
       this.stale = true;
     });
@@ -280,6 +286,7 @@ export class RemoteSession implements Session {
 
   dispose(): void {
     this.offState();
+    this.offTick();
     this.offLevel();
     this.listeners.clear();
   }

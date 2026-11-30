@@ -324,6 +324,19 @@ describe('RemoteSession', () => {
     for (const v of speeds) expect(Math.abs(v - target) / target).toBeLessThan(0.05);
   });
 
+  it("un 'tick' (rien n'a bougé) avance le temps du dernier état ; ignoré avant le premier état", () => {
+    let now = 1000;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    const base = createState(LEVEL, 2, 180);
+    emit('tick', { tick: 3, ticksLeft: 100, acks: [0, 0] });
+    expect(s.serverState.tick).toBe(0);
+    emit('state', { state: { ...base, tick: 1 }, events: [], acks: [0, 0] });
+    now = 1050;
+    emit('tick', { tick: 2, ticksLeft: base.ticksLeft! - 2, acks: [0, 0] });
+    expect(s.serverState).toEqual({ ...base, tick: 2, ticksLeft: base.ticksLeft! - 2 });
+  });
+
   it('othersView en spectateur : tous les joueurs', () => {
     const { room } = fakeRoom();
     const s = new RemoteSession(room, LEVEL, -1, 2, () => 0);

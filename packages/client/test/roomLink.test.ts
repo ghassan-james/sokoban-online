@@ -57,7 +57,7 @@ describe('RoomLink', () => {
   it("écoute tous les messages du serveur dès sa création et garde le dernier 'lobby'", () => {
     const f = fakeRoom();
     const link = new RoomLink(f.room);
-    expect(f.registered().sort()).toEqual(['error', 'level', 'lobby', 'notEnoughPlayers', 'state', 'votes']);
+    expect(f.registered().sort()).toEqual(['error', 'level', 'lobby', 'notEnoughPlayers', 'state', 'tick', 'votes']);
     f.emit('lobby', LOBBY);
     expect(link.lobby).toEqual(LOBBY);
     expect(link.code).toBe('ABC2D');

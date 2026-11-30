@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { boot, type ColyseusTestServer } from '@colyseus/testing';
 import type { Room as SDKRoom } from '@colyseus/sdk';
 import {
+  applyTick,
   AVATAR_PRESETS,
   ERRORS,
   parseLevel,
@@ -13,6 +14,7 @@ import {
   type LevelMessage,
   type LobbyMessage,
   type StateMessage,
+  type TickMessage,
   type VotesMessage,
 } from '@sokoban/core';
 import { createGameServer } from '../src/app';
@@ -32,8 +34,17 @@ interface Inbox {
 function inbox(room: SDKRoom): Inbox {
   const log: { type: string; msg: unknown }[] = [];
   let wake: (() => void) | null = null;
+  /** Dernier état connu, comme un client : un 'tick' redonne un 'state' complet. */
+  let last: GameState | null = null;
   room.onMessage('*', (type: string | number, msg: unknown) => {
     log.push({ type: String(type), msg });
+    if (type === 'state') last = (msg as StateMessage).state;
+    if (type === 'level') last = null;
+    if (type === 'tick' && last) {
+      const t = msg as TickMessage;
+      last = applyTick(last, t);
+      log.push({ type: 'state', msg: { state: last, events: [], acks: t.acks } satisfies StateMessage });
+    }
     wake?.();
   });
   return {
@@ -233,6 +244,27 @@ describe('CoopRoom', () => {
 
     await expect(colyseus.sdk.joinById(a.roomId, { name: 'Carol' })).rejects.toThrow(/locked/);
     void b;
+  });
+
+  it("personne ne bouge : 'tick' court au lieu de 'state' ; un pas renvoie un 'state' complet", async () => {
+    const { room: a, box: ia } = await createRoom();
+    await ia.next('lobby');
+    const { box: ib } = await joinRoom(a.roomId, 'Bob');
+    await ia.next<LobbyMessage>('lobby', (m) => m.players.length === 2);
+    a.send('chooseLevel', { levelId: 'coop/001' });
+    await ia.next<LobbyMessage>('lobby', (m) => m.levelId === 'coop/001');
+    a.send('start', {});
+    await ia.next('level');
+    const first = await ia.next<StateMessage>('state'); // premier tick : état complet
+    const t = await ia.next<TickMessage>('tick');
+    expect(Object.keys(t).sort()).toEqual(['acks', 'tick', 'ticksLeft']);
+    expect(t.tick).toBeGreaterThan(first.state.tick);
+    // Le client reconstruit exactement l'état du serveur.
+    expect(applyTick(first.state, t).players).toEqual(first.state.players);
+    a.send('intent', { dir: 'left', seq: 1 });
+    const moved = await ia.next<StateMessage>('state', (m) => m.acks[0] === 1 && m.events.length > 0);
+    expect(moved.events.some((e) => 'player' in e && e.player === 0)).toBe(true);
+    await ib.next('state');
   });
 
   it('temps de la partie : défaut 600 s, choix valide, valeur invalide → 600, null → sans limite', async () => {

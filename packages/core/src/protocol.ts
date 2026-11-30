@@ -122,6 +122,30 @@ export interface StateMessage {
   acks: number[];
 }
 
+/**
+ * Tick où seul le temps a changé (personne ne bouge, aucun événement) : le serveur envoie ce
+ * message, bien plus court, au lieu d'un 'state'. L'état correspondant est le dernier état reçu
+ * avec ces `tick` et `ticksLeft` (voir `applyTick`). Un client qui arrive en cours de partie
+ * reçoit d'abord un 'state' complet.
+ */
+export interface TickMessage {
+  tick: number;
+  ticksLeft: number | null;
+  acks: number[];
+}
+
+/** Vrai si `next` ne diffère de `prev` que par `tick` et `ticksLeft` (un TickMessage suffit). */
+export function onlyClockChanged(prev: GameState, next: GameState): boolean {
+  if (prev.status !== next.status) return false;
+  const strip = (s: GameState): string => JSON.stringify({ ...s, tick: 0, ticksLeft: 0 });
+  return strip(prev) === strip(next);
+}
+
+/** État décrit par un TickMessage, à partir du dernier état reçu. */
+export function applyTick(prev: GameState, msg: TickMessage): GameState {
+  return { ...prev, tick: msg.tick, ticksLeft: msg.ticksLeft };
+}
+
 export interface VotesMessage {
   count: number;
   needed: number;

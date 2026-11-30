@@ -23,7 +23,7 @@ export interface RoomLike {
 /** Forme des évènements du SDK (`room.onLeave(cb)`, `room.onLeave.remove(cb)`). */
 type Signal<F> = ((cb: F) => unknown) & { remove(cb: F): void };
 
-export const SERVER_MESSAGES = ['lobby', 'level', 'state', 'votes', 'notEnoughPlayers', 'error'] as const;
+export const SERVER_MESSAGES = ['lobby', 'level', 'state', 'tick', 'votes', 'notEnoughPlayers', 'error'] as const;
 export type ServerMessageType = (typeof SERVER_MESSAGES)[number];
 
 export class RoomLink implements MessageChannel {
