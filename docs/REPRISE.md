@@ -113,6 +113,24 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
   - pas de « fenêtre d'accord » pour les diagonales au clavier : si ↑ puis → arrivent à des ticks différents, on fait d'abord un pas vers le haut. C'est à décider avec Ghassan.
 - Pas vérifié : vrai téléphone, vraie manette, coop à deux onglets, serveur Render.
 
+## Mobile, temps solo, reconnexion (branche `feat/mobile`, en ligne le 30/11)
+
+- **Temps en solo** : bouton « Temps » sur l'écran de choix des niveaux, avec 3, 5, 10, 20 min ou « Sans limite ». Le choix du joueur passe avant le `time:` du niveau.
+- **Écran tactile** :
+  - le plateau prend toute la place et les commandes passent par-dessus (opacité 0,65) ;
+  - zoom à des cases de 40 à 48 px, si le niveau entier aurait des cases de moins de 75 % de cette taille ;
+  - la caméra suit la position affichée du perso (`camera.ts`, `screenSpace.ts` : profondeur 0 à 50 = plateau qui défile, le reste est fixe) ;
+  - bouton « Vue » ;
+  - zones des encoches (`safeArea.ts`).
+- **Reconnexion** :
+  - la place est gardée 180 s, salle d'attente comprise ;
+  - un joueur absent reste immobile et vivant (avant : fantôme) ;
+  - le client se reconnecte au retour sur la page (`session/rejoin.ts`, jeton dans sessionStorage) ;
+  - la relance immédiate utilise des membres privés du SDK Colyseus 0.18.10.
+- **Pas fait** : pincement, plein écran, message « X s'est absenté ».
+- **Pas vérifié** : vrai téléphone, paysage, coop à deux onglets, reconnexion de bout en bout.
+- Mis en ligne vite, à la demande de Ghassan (limite proche), sans relecture.
+
 ## File de tâches autonomes
 
 Une tâche planifiée Claude, « Sokoban – avancée autonome », s'exécute dans le cloud toutes les 6 heures. Elle prend une tâche de cette file et ouvre une pull request. On la gère sur https://claude.ai/code/routines/trig_0195Mtzo2pd8wid9jpUrXfrT.
