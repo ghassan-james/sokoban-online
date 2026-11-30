@@ -5,7 +5,20 @@
 import * as Phaser from 'phaser';
 import type { Room } from '@colyseus/sdk';
 import { COOP_TIME_CHOICES_SEC, MAX_NAME_LENGTH, ROOM_CODE_LENGTH } from '@sokoban/core';
-import { codeFromUrl, coopTimeLabel, coopTimeValue, createRoom, joinRoom, loadCoopTime, loadPseudo, parseCoopTimeValue, saveCoopTime, savePseudo } from '../net';
+import {
+  codeFromUrl,
+  coopTimeLabel,
+  coopTimeValue,
+  createRoom,
+  joinRoom,
+  loadCoopTime,
+  loadPseudo,
+  parseCoopTimeValue,
+  reconnectRoom,
+  saveCoopTime,
+  savePseudo,
+} from '../net';
+import { clearRejoin, loadRejoin } from '../session/rejoin';
 import { loadAvatar } from '../avatar/storage';
 import { ensureAvatarTextures } from '../avatar/textures';
 import { RoomLink } from '../session/RoomLink';
@@ -63,8 +76,32 @@ export class MenuScene extends Phaser.Scene {
 
     const urlCode = urlCodeHandled ? null : codeFromUrl(window.location.search);
     urlCodeHandled = true;
-    if (this.notice) this.openNotice(this.notice);
+    // Salle quittée sans le vouloir (onglet rechargé, connexion perdue) : on essaie d'y revenir.
+    const rejoin = urlCode ? null : loadRejoin();
+    if (rejoin) this.openRejoin(rejoin);
+    else if (this.notice) this.openNotice(this.notice);
     else if (urlCode) this.openJoin(urlCode);
+  }
+
+  /** Retour dans sa salle ou sa partie avec le jeton gardé ; échec : jeton oublié, message. */
+  private openRejoin(token: string): void {
+    this.showForm(
+      new DomForm({
+        title: 'Partie en ligne',
+        message: 'Retour dans ta salle…',
+        submitLabel: 'Annuler',
+        onSubmit: () => {
+          clearRejoin();
+          this.closeForm();
+        },
+      }),
+    );
+    this.connect(() =>
+      reconnectRoom(token).catch((err: unknown) => {
+        clearRejoin();
+        throw err;
+      }),
+    );
   }
 
   private build(): void {

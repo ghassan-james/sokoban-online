@@ -5,11 +5,12 @@
 import { AVATAR_PRESETS, sanitizeAvatar } from '@sokoban/core';
 import type { AvatarConfig, LevelMessage, LobbyMessage, LobbyPlayer } from '@sokoban/core';
 import type { MessageChannel } from './RemoteSession';
+import { clearRejoin, retryNow, saveRejoin, tuneReconnection, type ReconnectingRoom } from './rejoin';
 
 type LeaveCallback = (code: number, reason?: string) => void;
 
 /** Ce que RoomLink utilise d'une Room du SDK Colyseus. */
-export interface RoomLike {
+export interface RoomLike extends ReconnectingRoom {
   readonly roomId: string;
   send(type: string, payload?: unknown): void;
   onMessage(type: string, cb: (payload: any) => void): () => void;
@@ -41,7 +42,19 @@ export class RoomLink implements MessageChannel {
   private readonly onRoomLeave: LeaveCallback;
   private readonly connectionListeners = new Set<(connected: boolean) => void>();
   private readonly onRoomDrop = (): void => this.emitConnection(false);
-  private readonly onRoomReconnect = (): void => this.emitConnection(true);
+  private readonly onRoomReconnect = (): void => {
+    saveRejoin(this.room.reconnectionToken);
+    this.emitConnection(true);
+  };
+  /** Page de nouveau visible (retour d'une autre appli ou d'un autre onglet) : on réessaie tout de suite. */
+  private readonly onPageBack = (): void => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      // Départ : le jeton est daté de maintenant (la place est gardée à partir de la coupure).
+      saveRejoin(this.room.reconnectionToken);
+      return;
+    }
+    retryNow(this.room);
+  };
 
   constructor(readonly room: RoomLike) {
     for (const type of SERVER_MESSAGES) {
@@ -60,12 +73,23 @@ export class RoomLink implements MessageChannel {
     }
     this.onRoomLeave = (code) => {
       this.closed = true;
+      this.watchPage(false);
       if (this.leaving) return;
       for (const cb of [...this.closedListeners]) cb(code);
     };
     room.onLeave(this.onRoomLeave);
     room.onDrop?.(this.onRoomDrop);
     room.onReconnect?.(this.onRoomReconnect);
+    tuneReconnection(room);
+    saveRejoin(room.reconnectionToken);
+    this.watchPage(true);
+  }
+
+  private watchPage(on: boolean): void {
+    if (typeof window === 'undefined') return;
+    const method = on ? 'addEventListener' : 'removeEventListener';
+    for (const type of ['pageshow', 'online', 'focus', 'pagehide']) window[method](type, this.onPageBack);
+    document[method]('visibilitychange', this.onPageBack);
   }
 
   /** Coupure (false) puis reconnexion automatique réussie (true). */
@@ -112,6 +136,9 @@ export class RoomLink implements MessageChannel {
   async leave(): Promise<void> {
     if (this.leaving) return;
     this.leaving = true;
+    // Départ voulu : pas de retour automatique dans cette salle.
+    clearRejoin();
+    this.watchPage(false);
     this.handlers.clear();
     this.closedListeners.clear();
     this.connectionListeners.clear();

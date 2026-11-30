@@ -28,6 +28,7 @@ export const CONNECTION_LOST = 'Connexion au serveur perdue';
 export interface MatchmakerLike {
   create(roomName: string, options: CreateOptions): Promise<Room>;
   joinById(roomId: string, options: JoinOptions): Promise<Room>;
+  reconnect?(reconnectionToken: string): Promise<Room>;
 }
 
 // --- Pseudo ------------------------------------------------------------------
@@ -194,5 +195,15 @@ export async function joinRoom(code: string, player: string | JoinOptions, clien
     );
   } catch (err) {
     throw new Error(joinErrorMessage(errorText(err)));
+  }
+}
+
+/** Retour dans sa salle avec un jeton gardé (onglet rechargé, connexion perdue). */
+export async function reconnectRoom(token: string, client: MatchmakerLike = defaultClient()): Promise<Room> {
+  if (!client.reconnect) throw new Error(ERRORS.connectionFailed);
+  try {
+    return await withTimeout(client.reconnect(token), CONNECT_TIMEOUT_MS, ERRORS.connectionFailed, leaveLate);
+  } catch {
+    throw new Error('La partie n’est plus disponible.');
   }
 }
