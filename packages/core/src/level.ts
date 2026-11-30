@@ -3,13 +3,25 @@ import type { BoxColor, BoxDef, ItemDef, LevelDef, PowerId, Rhythm, Terrain, Vec
 
 const HEAVY: Record<string, 2 | 3 | 4> = { A: 2, B: 3, C: 4, a: 2, b: 3, c: 4 };
 
-/** Terrains spéciaux : lave, trappe, piques, bouton, porte. */
+/**
+ * Terrains spéciaux : lave, trappe, piques (et en contretemps), bouton, porte, glace, sol fissuré,
+ * tourelle, tapis roulants (haut, droite, bas, gauche).
+ */
 const TERRAIN_SYMBOLS: Readonly<Record<string, Terrain>> = {
   '~': 'lava',
   _: 'trap',
   '!': 'spikes',
+  ':': 'trapOffbeat',
+  '?': 'spikesOffbeat',
   o: 'button',
   '|': 'door',
+  '=': 'ice',
+  '%': 'crack',
+  '&': 'turret',
+  '^': 'conveyorUp',
+  '>': 'conveyorRight',
+  ',': 'conveyorDown',
+  '<': 'conveyorLeft',
 };
 
 /** Objets : en minuscule posés sur le sol, en majuscule cachés sous une caisse ordinaire. */

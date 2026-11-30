@@ -65,7 +65,7 @@ describe('parseLevel', () => {
   it('rejects invalid levels', () => {
     expect(() => parseLevel('t', hdr + '#####\n# $.#\n#####')).toThrow();
     expect(() => parseLevel('t', hdr + '#####\n#@@$.#\n#####')).toThrow();
-    expect(() => parseLevel('t', hdr + '#####\n#@?$.#\n#####')).toThrow();
+    expect(() => parseLevel('t', hdr + '#####\n#@Z$.#\n#####')).toThrow();
     expect(() => parseLevel('t', 'name: T\nworld: mars\n---\n#####\n#@$.#\n#####')).toThrow();
     expect(() => parseLevel('t', hdr + '######\n#@3$.#\n######')).toThrow();
     expect(() => parseLevel('t', hdr + '######\n#@$..#\n######')).toThrow(); // moins de caisses que d'objectifs
@@ -74,7 +74,7 @@ describe('parseLevel', () => {
   });
 
   it('error messages are French and include the level id', () => {
-    expect(() => parseLevel('main/001', hdr + '#####\n#@?$.#\n#####')).toThrow(/main\/001.*symbole inconnu/);
+    expect(() => parseLevel('main/001', hdr + '#####\n#@Z$.#\n#####')).toThrow(/main\/001.*symbole inconnu/);
   });
 
   it('exposes world order', () => {

@@ -40,7 +40,7 @@
 - [x] Interrupteurs et portes (nombre requis selon le nombre de joueurs), trappes et piques rythmées, lave, caisses de couleur. Tests.
 
 ### Task 3 : Moteur — obstacles de la Glace, du Ciel et de l'Espace
-- [ ] Sol de glace (glisse jusqu'à un obstacle), sol fissuré (trou après un passage), tapis roulants (une case par tick d'entraînement), tourelles. Tests.
+- [x] Sol de glace (glisse jusqu'à un obstacle), sol fissuré (trou après un passage), tapis roulants (une case par tick d'entraînement), tourelles. Tests.
 
 ### Task 4 : Serveur, protocole et prédiction
 - [ ] `IntentMessage` gagne `power?: PowerId | null`. Le serveur valide et transmet les pouvoirs débloqués par l'hôte. La prédiction rejoue aussi les pouvoirs. Gestion de la mort et du redémarrage automatique. Tests.

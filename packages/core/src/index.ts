@@ -5,11 +5,17 @@ export {
   allGoalsCovered,
   buttonsNeeded,
   cellAt,
+  conveyorDir,
   doorsOpen,
   hazardAt,
   isBoxOnGoal,
+  isSpikes,
+  isTrap,
   pressedButtons,
   rhythmActive,
+  rhythmDanger,
+  turretFires,
+  turretShots,
 } from './terrain';
 export { applyUndo } from './mechanics';
 export * from './protocol';

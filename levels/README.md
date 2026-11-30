@@ -25,7 +25,8 @@ time: 60
 - `rhythm` : rythme des trappes et piques en ticks (20 ticks = 1 s), par exemple `rhythm: 40,40`
   (optionnel, c'est la valeur par défaut) : la première valeur est la durée de la phase
   dangereuse (trappes ouvertes, piques sorties), la seconde celle de la phase calme. Le niveau
-  commence au début d'une phase calme. Toutes les trappes et piques suivent le même rythme.
+  commence au début d'une phase calme. Toutes les trappes et piques suivent le même rythme, sauf
+  celles en contretemps (`:` `?`), dangereuses quand les autres sont calmes.
 - `buttons` : nombre de boutons à presser en même temps pour ouvrir les portes, selon le nombre
   de joueurs de la partie (1, 2, 3, 4), par exemple `buttons: 1,1,2,2`, ou une seule valeur pour
   tous (`buttons: 2`). Optionnel ; par défaut, tous les boutons du niveau. Un bouton est pressé
@@ -50,6 +51,11 @@ Les clés inconnues sont refusées. Les lignes vides de l'en-tête sont ignorée
 | `~` | lave : un joueur y meurt ; une caisse y fond et la case devient du sol |
 | `_` | trappe rythmée : ouverte, elle tue le joueur dessus et avale la caisse (la case devient du sol) |
 | `!` | piques rythmées : sorties, elles tuent le joueur ; une caisse ne peut pas y entrer (elle peut y rester) |
+| `:` `?` | trappe / piques **en contretemps** : dangereuses pendant la phase calme des autres (donc dès le début du niveau) |
+| `=` | glace : ce qui y arrive glisse tout droit jusqu'à un obstacle ou jusqu'à la sortie de la glace |
+| `%` | sol fissuré : casse quand on le quitte et devient un trou (mortel ; une caisse poussée dedans le bouche) |
+| `^` `>` `,` `<` | tapis roulant vers le haut / la droite / le bas / la gauche |
+| `&` | tourelle : bloque comme un mur et tire toutes les 3 s dans les quatre directions |
 | `o` | bouton (interrupteur) |
 | `\|` | porte : ouverte tant qu'assez de boutons sont pressés ; fermée, rien n'y entre, mais ce qui est dessus peut en sortir |
 | `r` `v` `l` `j` | objectif rouge / vert / bleu / jaune |
@@ -63,6 +69,21 @@ sa caisse est déplacée (en poussant, on arrive sur sa case et on le ramasse au
 d'un pouvoir pas encore débloqué est ramassée sans effet. Le cœur ramène automatiquement un
 fantôme sur une case libre à côté du porteur (haut, bas, gauche, droite). En coop, les retours
 arrière n'apparaissent pas.
+
+Glace, fissures, tapis et tourelles (20 ticks = 1 s) :
+- **Glace** : un joueur ou une caisse qui arrive sur la glace par un pas d'une case (marche,
+  poussée, gant aimant, tapis…) glisse dans ce sens d'une case tous les 2 ticks, aussi en
+  diagonale. La glissade s'arrête sur la première case qui n'est pas de la glace, ou contre un
+  obstacle (mur, porte fermée, caisse, joueur : rien n'est poussé). Pendant la glissade, le
+  joueur ne peut rien faire. Deux glissades vers la même case s'arrêtent toutes les deux.
+- **Sol fissuré** : il casse quand ce qui est dessus le quitte, sauf si quelque chose y arrive
+  au même moment (le pousseur qui suit sa caisse) : il cassera quand celui-ci repartira.
+- **Tapis roulant** : tous les 4 ticks, il avance d'une case ce qui est dessus et n'a pas bougé
+  ce tick-là (un joueur qui marche n'est pas emporté pendant son pas). Rien n'est poussé ; un
+  tapis bloqué attend. Les fantômes ne sont pas emportés.
+- **Tourelle** : tous les 60 ticks (3 s), elle tire dans ses quatre directions, jusqu'au premier
+  mur, tourelle, porte fermée ou caisse (la caisse sert de bouclier). Tous les joueurs sur la
+  ligne meurent. Placée dans un mur, elle ne tire que du côté ouvert.
 
 Les lignes courtes sont complétées par du sol jusqu'à la largeur maximale. Les lignes
 de la grille ne sont pas rognées (les espaces de tête sont du sol). Les lignes vides

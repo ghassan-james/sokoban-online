@@ -2,10 +2,21 @@
 // Aucune dépendance (pas de DOM, pas de Node, pas de hasard) : le client solo,
 // le serveur multijoueur et le futur solveur exécutent exactement ce code.
 
-import { afterMoves } from './mechanics';
+import { afterMoves, breakCracks, forcedMoves, setSlide } from './mechanics';
 import type { TickWork } from './mechanics';
+import { cellKey, entityKey, resolveConflicts } from './moves';
+import type { Move, MoveGroup } from './moves';
 import { levelCharges } from './powers';
-import { allGoalsCovered, buttonsNeeded, cellAt, doorsOpen, hasDoors, isBoxOnGoal, rhythmActive } from './terrain';
+import {
+  allGoalsCovered,
+  buttonsNeeded,
+  cellAt,
+  doorsOpen,
+  hasDoors,
+  isBoxOnGoal,
+  isSpikes,
+  rhythmDanger,
+} from './terrain';
 import { DIAGONAL_TICKS, isDiagonal, PUSH_TICKS, TICK_MS, TURN_TICKS, WALK_TICKS } from './types';
 import type {
   BoxState,
@@ -102,19 +113,11 @@ export function canStillWin(level: LevelDef, state: GameState): boolean {
   return alive >= needed;
 }
 
-/** Un déplacement d'une case : un joueur ou une caisse. */
-interface Move {
-  kind: 'player' | 'box';
-  id: number;
-  toX: number;
-  toY: number;
-}
-
 /**
  * Une file d'acteurs alignés qui avancent ensemble (members[0] = queue, dernier = tête).
  * Un acteur en diagonale forme toujours une chaîne à lui seul, qui ne pousse jamais rien.
  */
-interface Chain {
+interface Chain extends MoveGroup {
   dir: Dir;
   /** Pouvoir utilisé (chaîne d'un seul joueur, qui ne pousse rien au sens habituel). */
   power?: PowerId;
@@ -122,11 +125,7 @@ interface Chain {
   /** Ce que la tête pousse, s'il y a lieu. */
   pushed: { kind: 'player' | 'box'; id: number } | null;
   moves: Move[];
-  ok: boolean;
 }
-
-const cellKey = (x: number, y: number): string => `${x},${y}`;
-const entityKey = (kind: 'player' | 'box', id: number): string => `${kind}:${id}`;
 
 /**
  * Un tick de jeu. `intents[i]` = direction du joueur i ; `actions[i]` = pouvoir qu'il utilise.
@@ -148,24 +147,27 @@ export function step(
 
   // Terrain au début du tick : portes et rythme sont lus sur cet instantané.
   const doorsAreOpen = doorsOpen(level, state);
-  const hazardsUp = rhythmActive(level.rhythm, state.tick);
   /** Case où un objet de ce genre ne peut pas entrer, quoi qu'il y ait dessus. */
   const blocked = (kind: 'player' | 'box', x: number, y: number): boolean => {
     const t = cellAt(level, state, x, y);
-    return t === 'wall' || (t === 'door' && !doorsAreOpen) || (kind === 'box' && t === 'spikes' && hazardsUp);
+    return (
+      t === 'wall' ||
+      t === 'turret' ||
+      (t === 'door' && !doorsAreOpen) ||
+      (kind === 'box' && isSpikes(t) && rhythmDanger(level.rhythm, t, state.tick))
+    );
   };
 
   // --- 1. Avance du temps de recharge -------------------------------------
   for (const p of players) p.cooldown = Math.max(0, p.cooldown - 1);
 
   // --- 2. Acteurs : vivants, prêts, avec une intention ---------------------
-  // Un pouvoir remplace la direction du même tick.
-  const actorPower: (PowerId | null)[] = players.map((p) =>
-    p.alive && p.cooldown === 0 ? (actions[p.id] ?? null) : null,
-  );
+  // Un pouvoir remplace la direction du même tick. Un joueur qui glisse ne fait rien d'autre.
+  const canAct = (p: PlayerState): boolean => p.alive && p.cooldown === 0 && !p.slide;
+  const actorPower: (PowerId | null)[] = players.map((p) => (canAct(p) ? (actions[p.id] ?? null) : null));
   const actorDir: (Dir | null)[] = players.map((p) => {
     const d = intents[p.id] ?? null;
-    return p.alive && p.cooldown === 0 && actorPower[p.id] === null ? d : null;
+    return canAct(p) && actorPower[p.id] === null ? d : null;
   });
 
   // Occupation des cases au début du tick (les fantômes n'occupent rien).
@@ -332,47 +334,17 @@ export function step(
     chain.ok = true;
   }
 
-  // --- 5. Conflits, jusqu'à stabilité --------------------------------------
-  // a) deux chaînes visent la même case        → elles échouent toutes ;
-  // b) deux chaînes poussent le même objet     → elles échouent toutes ;
-  // c) destination occupée par un objet qui ne bouge plus → la chaîne échoue.
-  for (let changed = true; changed; ) {
-    changed = false;
-    const live = chains.filter((c) => c.ok);
-    const byCell = new Map<string, Set<Chain>>();
-    const byEntity = new Map<string, Set<Chain>>();
-    for (const c of live) {
-      for (const m of c.moves) {
-        const ck = cellKey(m.toX, m.toY);
-        const ek = entityKey(m.kind, m.id);
-        if (!byCell.has(ck)) byCell.set(ck, new Set());
-        byCell.get(ck)!.add(c);
-        if (!byEntity.has(ek)) byEntity.set(ek, new Set());
-        byEntity.get(ek)!.add(c);
-      }
-    }
-    const failed = new Set<Chain>();
-    for (const group of [...byCell.values(), ...byEntity.values()]) {
-      if (group.size > 1) for (const c of group) failed.add(c);
-    }
-    // c) objet présent sur la case de destination et qui ne bouge pas.
-    for (const c of live) {
-      for (const m of c.moves) {
-        const ck = cellKey(m.toX, m.toY);
-        const b = boxAt.get(ck);
-        const p = playerAt.get(ck);
-        if (b !== undefined && !byEntity.has(entityKey('box', b))) failed.add(c);
-        if (p !== undefined && !byEntity.has(entityKey('player', p))) failed.add(c);
-      }
-    }
-    for (const c of failed) {
-      c.ok = false;
-      changed = true;
-    }
-  }
+  // --- 5. Conflits (voir resolveConflicts) --------------------------------
+  const occupants = new Map<string, string>();
+  for (const [ck, id] of boxAt) occupants.set(ck, entityKey('box', id));
+  for (const [ck, id] of playerAt) occupants.set(ck, entityKey('player', id));
+  resolveConflicts(chains, occupants);
 
   // --- 6. Application des mouvements réussis -------------------------------
   const movedBoxes = new Set<number>();
+  /** Objets déplacés (`entityKey`) et cases qu'ils ont quittées. */
+  const moved = new Set<string>();
+  const left: { x: number; y: number }[] = [];
   for (const c of chains) {
     if (!c.ok) continue;
     // Toute la chaîne (et le joueur poussé) prend le délai de la poussée.
@@ -382,19 +354,27 @@ export function step(
       p.charges = { ...p.charges, [c.power]: p.charges[c.power] - 1 };
     }
     for (const m of c.moves) {
+      const e = m.kind === 'player' ? players[m.id]! : boxById.get(m.id)!;
+      left.push({ x: e.x, y: e.y });
+      moved.add(entityKey(m.kind, m.id));
+      e.x = m.toX;
+      e.y = m.toY;
       if (m.kind === 'player') {
         const p = players[m.id]!;
-        p.x = m.toX;
-        p.y = m.toY;
         p.cooldown = COOLDOWN[kind];
         p.lastMove = kind;
       } else {
-        const b = boxById.get(m.id)!;
-        b.x = m.toX;
-        b.y = m.toY;
         movedBoxes.add(m.id);
       }
     }
+  }
+  // Élan : ce qui arrive sur la glace glisse dans le sens de son déplacement.
+  const cells = { ...state.cells };
+  for (const before of state.players) {
+    if (moved.has(entityKey('player', before.id))) setSlide(level, cells, players[before.id]!, before.x, before.y);
+  }
+  for (const before of state.boxes) {
+    if (movedBoxes.has(before.id)) setSlide(level, cells, boxById.get(before.id)!, before.x, before.y);
   }
 
   // Événements : par joueur (id croissant), puis caisses (id croissant), puis fin de partie.
@@ -422,6 +402,14 @@ export function step(
       events.push({ type: 'pushedPlayer', player: p.id, target: chain.pushed.id });
     }
   }
+
+  // --- 6 bis. Glace et tapis roulants, puis fissures (voir mechanics.ts) ----
+  for (const f of forcedMoves({ level, tick: state.tick + 1, players, boxes, cells, moved, blocked, events })) {
+    left.push({ x: f.fromX, y: f.fromY });
+    if (f.kind === 'box') movedBoxes.add(f.id);
+  }
+  breakCracks(level, cells, left, players, boxes, events);
+
   for (const b of boxes) {
     if (movedBoxes.has(b.id) && isBoxOnGoal(level, b)) events.push({ type: 'boxOnGoal', box: b.id });
   }
@@ -434,7 +422,7 @@ export function step(
     players,
     boxes,
     items: state.items.map((it) => ({ ...it })),
-    cells: { ...state.cells },
+    cells,
     ticksLeft: state.ticksLeft,
     powers: state.powers,
     events,

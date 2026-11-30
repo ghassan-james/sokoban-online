@@ -10,12 +10,33 @@ export function isDiagonal(d: Dir): d is DiagDir {
 }
 
 /**
- * Nature d'une case. `trap` et `spikes` suivent le rythme du niveau (`LevelDef.rhythm`) ;
+ * Nature d'une case. `trap` et `spikes` suivent le rythme du niveau (`LevelDef.rhythm`),
+ * `trapOffbeat` et `spikesOffbeat` le rythme inversé (dangereuses quand les autres sont calmes) ;
  * `door` est ouverte tant qu'assez de `button` sont pressés (`LevelDef.buttonsNeeded`).
- * Pendant la partie, une case peut changer (lave ou trappe bouchée par une caisse) :
- * voir `GameState.cells` et `cellAt`.
+ * `ice` fait glisser, `crack` casse en `hole` (trou) quand on la quitte, les `conveyor*` emportent
+ * ce qui est dessus, `turret` est un mur qui tire (voir `turretShots`).
+ * Pendant la partie, une case peut changer (lave, trappe ou trou bouchés par une caisse,
+ * fissure cassée) : voir `GameState.cells` et `cellAt`.
  */
-export type Terrain = 'floor' | 'wall' | 'goal' | 'lava' | 'trap' | 'spikes' | 'button' | 'door';
+export type Terrain =
+  | 'floor'
+  | 'wall'
+  | 'goal'
+  | 'lava'
+  | 'trap'
+  | 'spikes'
+  | 'trapOffbeat'
+  | 'spikesOffbeat'
+  | 'button'
+  | 'door'
+  | 'ice'
+  | 'crack'
+  | 'hole'
+  | 'conveyorUp'
+  | 'conveyorDown'
+  | 'conveyorLeft'
+  | 'conveyorRight'
+  | 'turret';
 export type WorldId = 'classique' | 'prairie' | 'canyon' | 'volcan' | 'glace' | 'ciel' | 'espace';
 
 /** Ordre des mondes du jeu. */
@@ -110,6 +131,12 @@ export const PUSH_TICKS = 4;
 export const TURN_TICKS = 3;
 /** Temps ajouté par un sablier (30 s). */
 export const HOURGLASS_TICKS = 30_000 / TICK_MS;
+/** Glace : une case de glissade tous les SLIDE_TICKS ticks (aux ticks multiples de cette valeur). */
+export const SLIDE_TICKS = 2;
+/** Tapis roulants : une case tous les CONVEYOR_TICKS ticks (aux ticks multiples de cette valeur). */
+export const CONVEYOR_TICKS = 4;
+/** Tourelles : un tir tous les TURRET_TICKS ticks (3 s), aux ticks multiples de cette valeur. */
+export const TURRET_TICKS = 60;
 
 /** Nature du dernier déplacement réussi d'un joueur. */
 export type MoveKind = 'walk' | 'diagonal' | 'push';
@@ -121,6 +148,8 @@ export interface BoxState {
   y: number;
   weight: 1 | 2 | 3 | 4;
   color?: BoxColor;
+  /** Glisse sur la glace dans cette direction (absent = immobile). */
+  slide?: Dir;
 }
 
 export interface ItemState extends ItemDef {
@@ -144,6 +173,8 @@ export interface PlayerState {
   hearts: number;
   /** Retours arrière disponibles (solo ; voir `applyUndo`). */
   undos: number;
+  /** Glisse sur la glace dans cette direction : il ne peut rien faire d'autre (absent = libre). */
+  slide?: Dir;
 }
 
 export type GameStatus = 'playing' | 'won' | 'lost';
@@ -166,7 +197,7 @@ export interface GameState {
 }
 
 /** Cause d'une mort. */
-export type DeathCause = 'lava' | 'trap' | 'spikes';
+export type DeathCause = 'lava' | 'trap' | 'spikes' | 'hole' | 'shot';
 
 /** Raison d'une défaite : temps écoulé, mort en solo, ou plus assez de joueurs vivants en coop. */
 export type LostReason = 'time' | 'death' | 'notEnoughPlayers';
@@ -180,7 +211,13 @@ export type GameEvent =
   | { type: 'powerUsed'; player: number; power: PowerId }
   | { type: 'boxOnGoal'; box: number }
   /** Caisse disparue (lave ou trappe ouverte) en (x, y) ; la case est devenue du sol. */
-  | { type: 'boxSunk'; box: number; x: number; y: number; cause: 'lava' | 'trap' }
+  | { type: 'boxSunk'; box: number; x: number; y: number; cause: 'lava' | 'trap' | 'hole' }
+  /** Déplacement forcé d'une case : glissade sur la glace ou tapis roulant. */
+  | { type: 'forcedMove'; kind: 'player' | 'box'; id: number; cause: 'ice' | 'conveyor' }
+  /** Un sol fissuré vient de casser : la case (x, y) est devenue un trou. */
+  | { type: 'cracked'; x: number; y: number }
+  /** La tourelle en (x, y) tire (lignes : `turretShots`). */
+  | { type: 'shot'; x: number; y: number }
   | { type: 'died'; player: number; cause: DeathCause }
   | { type: 'itemTaken'; player: number; item: number; kind: ItemKind }
   /** Fantôme `player` ramené à la vie par le cœur de `by`. */
