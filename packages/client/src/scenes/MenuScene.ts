@@ -104,12 +104,13 @@ export class MenuScene extends Phaser.Scene {
     y += step;
     // « Mon personnage » et « Réglages » partagent une ligne : le menu tient sur un téléphone en paysage.
     const halfW = (btnW - 12) / 2;
-    const small = halfW < 170;
+    const small = halfW < 150;
+    const halfFont = Math.round(Math.min(btnH * 0.4, halfW * (small ? 0.13 : 0.112)));
     createButton(this, width / 2 - halfW / 2 - 6, y, halfW, btnH, small ? 'Personnage' : 'Mon personnage', () => this.openAvatar(), {
-      fontSize: Math.round(btnH * (small ? 0.36 : 0.4)),
+      fontSize: halfFont,
     });
     createButton(this, width / 2 + halfW / 2 + 6, y, halfW, btnH, 'Réglages', () => this.openSettings(), {
-      fontSize: Math.round(btnH * (small ? 0.36 : 0.4)),
+      fontSize: halfFont,
     });
     y += btnH * 1.6;
     this.buildSlider(width / 2, y, btnW);
@@ -265,7 +266,7 @@ export class MenuScene extends Phaser.Scene {
 
   private buildSlider(cx: number, y: number, w: number): void {
     const label = this.add
-      .text(cx, y, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff' })
+      .text(cx, y, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', stroke: '#06101c', strokeThickness: 4 })
       .setOrigin(0.5);
     const trackY = y + 34;
     const left = cx - w / 2;

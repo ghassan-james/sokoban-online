@@ -60,6 +60,8 @@ export class LevelPickerScene extends Phaser.Scene {
         fontStyle: 'bold',
         fontSize: `${small ? 18 : 28}px`,
         color: ACCENT,
+        stroke: '#06101c',
+        strokeThickness: small ? 3 : 4,
       })
       .setOrigin(0.5);
     if (!small) {
@@ -67,7 +69,9 @@ export class LevelPickerScene extends Phaser.Scene {
         .text(width - pad, topH / 2 + 6, `Score ${this.save.score}`, {
           fontFamily: FONT,
           fontSize: '18px',
-          color: '#9fb3c8',
+          color: '#ffffff',
+          stroke: '#06101c',
+          strokeThickness: 3,
         })
         .setOrigin(1, 0.5);
     }

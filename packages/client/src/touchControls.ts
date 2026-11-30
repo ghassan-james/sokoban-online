@@ -176,7 +176,8 @@ export function defaultCenters(view: ControlsView, sizes: ControlSizes): Record<
   // Paysage : colonne des pouvoirs à gauche de la croix, retour arrière au-dessus.
   const x = W - M - S - g - b / 2;
   const column = { x, y: H - M - powers.h / 2 };
-  const undo = { x, y: view.powers > 0 ? H - M - powers.h - g - b / 2 : H - M - b / 2 };
+  // Écart plus grand : place pour le nom des commandes dans l’écran de placement.
+  const undo = { x, y: view.powers > 0 ? H - M - powers.h - 2.5 * g - b / 2 : H - M - b / 2 };
   return { pad, pause, powers: column, undo };
 }
 
