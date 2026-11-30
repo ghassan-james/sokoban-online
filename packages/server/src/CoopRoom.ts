@@ -42,6 +42,7 @@ import type {
 } from '@sokoban/core';
 import { getLevels } from './levels';
 import { generateRoomCode } from './roomCode';
+import { TICK_POLL_MS, TickClock } from './tickClock';
 
 /** Codes des salles vivantes de ce processus. */
 const usedCodes = new Set<string>();
@@ -326,7 +327,16 @@ export class CoopRoom extends Room {
       const msg: LevelMessage = { levelId: this.levelId, playerCount, yourIndex: -1, names, avatars, powers: [...powers] };
       this.slots[slotIndex]!.client.send('level', msg);
     }
-    this.setTimestep(() => this.guarded('tick', () => this.tick()), TICK_MS);
+    // Ticks à TICK_MS d'intervalle en moyenne, sans dérive (voir tickClock.ts).
+    const game = this.game;
+    const clock = new TickClock(performance.now(), TICK_MS);
+    this.setTimestep(
+      () =>
+        this.guarded('tick', () => {
+          for (let n = clock.due(performance.now()); n > 0 && this.game === game && this.phase === 'playing'; n--) this.tick();
+        }),
+      TICK_POLL_MS,
+    );
   }
 
   private tick(): void {
