@@ -12,7 +12,8 @@ import { RoomLink } from '../session/RoomLink';
 import { DomForm } from '../ui/DomForm';
 import { loadSave, MAX_TIME_SEC, MIN_TIME_SEC, writeSave } from '../save';
 import type { SaveData } from '../save';
-import { BACKGROUND_KEY } from '../themes';
+import { Backdrop } from '../render/Backdrop';
+import { menuWorld } from '../themes';
 import { ControlsEditor } from '../ui/ControlsEditor';
 import { ACCENT, createButton, FONT } from '../ui/Dialog';
 import { formatClock } from '../ui/Hud';
@@ -36,6 +37,7 @@ export class MenuScene extends Phaser.Scene {
   /** Incrémenté à chaque connexion lancée ou abandonnée : une réponse périmée est ignorée. */
   private attempt = 0;
   private editor: ControlsEditor | null = null;
+  private backdrop: Backdrop | null = null;
 
   constructor() {
     super('menu');
@@ -70,9 +72,8 @@ export class MenuScene extends Phaser.Scene {
   private build(): void {
     this.children.removeAll(true);
     const { width, height } = this.scale;
-    const bg = this.add.image(width / 2, height / 2, BACKGROUND_KEY).setDepth(-10);
-    const src = bg.texture.getSourceImage();
-    bg.setScale(Math.max(width / src.width, height / src.height));
+    this.backdrop?.destroy();
+    this.backdrop = new Backdrop(this, menuWorld(this.save));
 
     // Écran bas (téléphone en paysage) : titre plus petit et plus haut pour que tout tienne.
     const short = height < 520;

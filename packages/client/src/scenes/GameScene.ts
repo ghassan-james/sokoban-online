@@ -28,6 +28,7 @@ import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
 import { loadAvatar } from '../avatar/storage';
 import { avatarTexture, ensureAvatarTextures } from '../avatar/textures';
+import { Backdrop } from '../render/Backdrop';
 import { BoardView, defaultPlayerTexture } from '../render/BoardView';
 import { loadSave, markPowersSeen, recordWin, writeSave } from '../save';
 import { endChoices, ignoreOnlineError, keepEndError } from '../session/endChoices';
@@ -36,7 +37,6 @@ import { LocalSession } from '../session/LocalSession';
 import { INTERPOLATION_DELAY_MS, RemoteSession } from '../session/RemoteSession';
 import { gamePlayerAvatars, gamePlayerNames, lobbyOrder, type RoomLink } from '../session/RoomLink';
 import type { Session } from '../session/Session';
-import { BACKGROUND_KEY } from '../themes';
 import { ControlsEditor } from '../ui/ControlsEditor';
 import { createButton, Dialog, FONT } from '../ui/Dialog';
 import { Hud, hudHeight } from '../ui/Hud';
@@ -63,7 +63,7 @@ const UNLOCK_MS = 4500;
 export class GameScene extends Phaser.Scene {
   private levelId = '';
   private session!: Session;
-  private background!: Phaser.GameObjects.Image;
+  private background!: Backdrop;
   private board!: BoardView;
   private hud!: Hud;
   private controls: InputController | null = null;
@@ -148,7 +148,12 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.background = this.add.image(0, 0, BACKGROUND_KEY).setDepth(-10);
+    // Fond du monde du niveau ; il devient aussi celui des menus.
+    this.background = new Backdrop(this, this.session.level.world);
+    if (!this.spectator) {
+      const save = loadSave();
+      if (save.lastWorld !== this.session.level.world) writeSave({ ...save, lastWorld: this.session.level.world });
+    }
     this.board = new BoardView(this, this.session.level, this.session.state, {
       localPlayer: this.session.localPlayer,
       // En ligne, un recul du joueur local peut n'être qu'une prédiction démentie : il attend un peu.
@@ -514,11 +519,7 @@ export class GameScene extends Phaser.Scene {
     const { width, height } = this.scale;
     this.cameras.main.setSize(width, height);
 
-    // Fond « cover » : remplit l'écran sans se déformer.
-    const src = this.background.texture.getSourceImage();
-    this.background
-      .setPosition(width / 2, height / 2)
-      .setScale(Math.max(width / src.width, height / src.height));
+    this.background.layout();
 
     const hudH = hudHeight(width);
     const { level } = this.session;

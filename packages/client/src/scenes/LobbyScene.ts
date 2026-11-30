@@ -11,7 +11,8 @@ import { CONNECTION_LOST, coopTimeLabel, roomLink } from '../net';
 import { playerColorCss } from '../render/BoardView';
 import { loadSave } from '../save';
 import { lobbyOrder, type RoomLink } from '../session/RoomLink';
-import { BACKGROUND_KEY } from '../themes';
+import { Backdrop } from '../render/Backdrop';
+import { menuWorld } from '../themes';
 import { ACCENT, createButton, FONT } from '../ui/Dialog';
 import { DomForm, type DomOption } from '../ui/DomForm';
 import type { GameSceneData } from './GameScene';
@@ -29,6 +30,7 @@ export interface LobbySceneData {
 
 export class LobbyScene extends Phaser.Scene {
   private link!: RoomLink;
+  private backdrop: Backdrop | null = null;
   private result: 'won' | 'lost' | null = null;
   private form: DomForm | null = null;
   private notice: { text: string; color: string } | null = null;
@@ -86,9 +88,8 @@ export class LobbyScene extends Phaser.Scene {
     if (this.leaving) return;
     this.children.removeAll(true);
     const { width, height } = this.scale;
-    const bg = this.add.image(width / 2, height / 2, BACKGROUND_KEY).setDepth(-10);
-    const src = bg.texture.getSourceImage();
-    bg.setScale(Math.max(width / src.width, height / src.height));
+    this.backdrop?.destroy();
+    this.backdrop = new Backdrop(this, menuWorld(loadSave()));
     this.add.rectangle(0, 0, width, height, 0x06101c, 0.7).setOrigin(0).setDepth(-9);
 
     const lobby = this.lobby;

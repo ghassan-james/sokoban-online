@@ -24,7 +24,10 @@ export const SPRITES = {
   playerRight: 'playerRight',
 } as const;
 
-export const BACKGROUND_KEY = 'background';
+/** Monde du fond des menus : celui du dernier niveau joué, sinon la Prairie. */
+export function menuWorld(save: { lastWorld: WorldId | null }): WorldId {
+  return save.lastWorld ?? 'prairie';
+}
 
 export interface Theme {
   key: WorldId;

@@ -22,7 +22,9 @@ import { AVATAR_SIZES, loadAvatar, loadAvatarSize, saveAvatar, saveAvatarSize } 
 import { CELL_H, CELL_W } from '../avatar/parts';
 import { avatarTexture, ensureAvatarTextures, touchAvatar } from '../avatar/textures';
 import { mergePads, pressedNow, readPad, type PadButtons, type PadLike } from '../gamepad';
-import { BACKGROUND_KEY } from '../themes';
+import { Backdrop } from '../render/Backdrop';
+import { loadSave } from '../save';
+import { menuWorld } from '../themes';
 import { ACCENT, createButton, FONT } from '../ui/Dialog';
 
 const MUTED = '#c9d6e4';
@@ -65,6 +67,7 @@ const SPIN: readonly AvatarView[] = ['down', 'left', 'up', 'right'];
 
 export class AvatarScene extends Phaser.Scene {
   private avatar: AvatarConfig = DEFAULT_AVATAR;
+  private backdrop: Backdrop | null = null;
   /** Avatar montré par l'aperçu : le dernier dont les images sont prêtes. */
   private shown: AvatarConfig = DEFAULT_AVATAR;
   private preview: Phaser.GameObjects.Image | null = null;
@@ -146,9 +149,8 @@ export class AvatarScene extends Phaser.Scene {
     this.preview = null;
     this.ring = null;
     const { width: W, height: H } = this.scale;
-    const bg = this.add.image(W / 2, H / 2, BACKGROUND_KEY).setDepth(-10);
-    const src = bg.texture.getSourceImage();
-    bg.setScale(Math.max(W / src.width, H / src.height));
+    this.backdrop?.destroy();
+    this.backdrop = new Backdrop(this, menuWorld(loadSave()));
     this.add.rectangle(0, 0, W, H, 0x06101c, 0.7).setOrigin(0).setDepth(-9);
 
     const small = W < 600 || H < 520;

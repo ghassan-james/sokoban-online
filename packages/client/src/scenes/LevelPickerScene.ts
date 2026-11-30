@@ -5,7 +5,7 @@ import { WORLDS } from '@sokoban/core';
 import { getLevelSet } from '../levels';
 import { loadSave } from '../save';
 import type { SaveData } from '../save';
-import { BACKGROUND_KEY } from '../themes';
+import { Backdrop } from '../render/Backdrop';
 import { ACCENT, createButton, FONT } from '../ui/Dialog';
 
 const LEVELS_PER_WORLD = 20;
@@ -15,6 +15,7 @@ const WORLD_LABELS = ['Classique', 'Prairie', 'Canyon', 'Volcan', 'Glace', 'Ciel
 export class LevelPickerScene extends Phaser.Scene {
   private save!: SaveData;
   private world = 0;
+  private backdrop: Backdrop | null = null;
 
   constructor() {
     super('picker');
@@ -42,9 +43,9 @@ export class LevelPickerScene extends Phaser.Scene {
   private build(): void {
     this.children.removeAll(true);
     const { width, height } = this.scale;
-    const bg = this.add.image(width / 2, height / 2, BACKGROUND_KEY).setDepth(-10);
-    const src = bg.texture.getSourceImage();
-    bg.setScale(Math.max(width / src.width, height / src.height));
+    // Fond du monde affiché par l'onglet.
+    this.backdrop?.destroy();
+    this.backdrop = new Backdrop(this, WORLDS[this.world]!);
 
     const small = width < 640;
     const pad = 16;

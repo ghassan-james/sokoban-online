@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { loadSave, markPowersSeen, recordWin, SAVE_KEY, writeSave } from '../src/save';
 import type { SaveData } from '../src/save';
 
-const DEFAULTS: SaveData = { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 180, seenPowers: [] };
+const DEFAULTS: SaveData = { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 180, seenPowers: [], lastWorld: null };
 
 function fakeStorage(initial?: string): Storage & { raw: Map<string, string> } {
   const raw = new Map<string, string>();
@@ -58,7 +58,7 @@ describe('save', () => {
 
   it('writeSave puis loadSave font un aller-retour', () => {
     const s = fakeStorage();
-    const data: SaveData = { unlockedMain: 5, completed: ['main/001'], score: 40, timeLimitSec: 240, seenPowers: ['aimant'] };
+    const data: SaveData = { unlockedMain: 5, completed: ['main/001'], score: 40, timeLimitSec: 240, seenPowers: ['aimant'], lastWorld: 'volcan' };
     writeSave(data, s);
     expect(loadSave(s)).toEqual(data);
   });
@@ -104,5 +104,12 @@ describe('save', () => {
     expect(once.seenPowers).toEqual(['aimant']);
     expect(markPowersSeen(once, ['aimant', 'double']).seenPowers).toEqual(['aimant', 'double']);
     expect(DEFAULTS.seenPowers).toEqual([]);
+  });
+});
+
+describe('lastWorld (fond des menus)', () => {
+  it('monde inconnu ou absent : null', () => {
+    const s = fakeStorage(JSON.stringify({ lastWorld: 'lune' }));
+    expect(loadSave(s).lastWorld).toBeNull();
   });
 });
