@@ -231,3 +231,25 @@ describe('caisse poussée collée au pousseur', () => {
     expect(attachedBoxAt(a, { x: 5.9, y: 2 }, { x: 3, y: 2 }, 6, 2, 1001)).toEqual({ x: 5.9, y: 2, done: true });
   });
 });
+
+describe('Track : déplacement forcé et reprise', () => {
+  it('extend : un déplacement forcé qui interrompt un pas dure en plus la moitié de ce qui restait', () => {
+    const t = new Track(0, 0);
+    t.moveTo(1, 0, 150, 0);
+    t.moveTo(2, 0, 100, 50, { extend: true }); // 100 ms restaient au pas : +50 ms
+    expect(t.position(50 + 150).moving).toBe(true);
+    expect(t.position(50 + 150 + STOP_MS).x).toBe(2);
+    const u = new Track(0, 0);
+    u.moveTo(1, 0, 100, 0, { extend: true }); // rien à prolonger
+    expect(u.position(100 + STOP_MS).x).toBe(1);
+  });
+
+  it('startFrom : le pas suivant repart de la position montrée', () => {
+    const t = new Track(0, 0);
+    t.moveTo(1, 0, 200, 0);
+    t.startFrom(0.25, 0, 100);
+    expect(t.position(100).x).toBeCloseTo(0.25);
+    t.moveTo(2, 0, 200, 100);
+    expect(t.position(100).x).toBeCloseTo(0.25);
+  });
+});

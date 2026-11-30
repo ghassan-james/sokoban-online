@@ -511,6 +511,8 @@ export class BoardView {
       const duration = cause ? forcedMoveMs(cause) : far ? TELEPORT_MS : moveDurationMs('push');
       const delayMs = remoteBoxes.has(b.id) ? this.remoteDelayMs : cause ? 0 : powerBoxDelay;
       const shown = this.boxPosition(m, now);
+      // Collée à son pousseur jusqu'ici : la glisse suivante part de ce qui était montré.
+      if (m.push) m.track.startFrom(shown.x, shown.y, now);
       const pusher = cause || far ? -1 : this.pusherOf(state, cellX, cellY, b.x, b.y);
       m.push =
         pusher < 0
@@ -523,7 +525,7 @@ export class BoardView {
               fromY: shown.y,
               until: now + delayMs + duration + PUSH_ATTACH_SLACK_MS,
             };
-      m.track.moveTo(b.x, b.y, duration, now, { delayMs, far });
+      m.track.moveTo(b.x, b.y, duration, now, { delayMs, far, extend: !!cause });
       // Effets au départ de la glisse (synchronisés avec l'affichage, prédiction comprise).
       const dx = Math.sign(b.x - cellX);
       const dy = Math.sign(b.y - cellY);
@@ -587,6 +589,7 @@ export class BoardView {
         deferStepBack: this.deferStepBack && local && !cause && !power,
         delayMs: local && localPushedByRemote ? this.remoteDelayMs : 0,
         far,
+        extend: !!cause,
       });
     });
 

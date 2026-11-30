@@ -40,6 +40,12 @@ export const CORRECTION_MS = 150;
 /** Délai avant d'afficher un recul d'une case contre le sens de la marche (prédiction démentie). */
 export const STEP_BACK_DEFER_MS = 70;
 
+/**
+ * Part du reste d'un pas interrompu ajoutée à un déplacement forcé (voir MoveOptions.extend) :
+ * assez pour lisser l'entrée sur la glace, et le retard qu'elle crée s'efface de lui-même.
+ */
+export const EXTEND_SHARE = 0.5;
+
 /** Une glisse en ligne droite, en cases. */
 export interface Glide {
   fromX: number;
@@ -83,6 +89,12 @@ export interface MoveOptions {
   delayMs?: number;
   /** Saut de plusieurs cases voulu (téléporteur) : glisse sur toute la durée, pas un recalage. */
   far?: boolean;
+  /**
+   * Déplacement forcé (glace, tapis) qui interrompt un pas encore en cours : la glisse dure en
+   * plus le temps qu'il restait à ce pas. Sans cela, la case entamée et la suivante seraient
+   * parcourues dans la seule durée du déplacement forcé (pic de vitesse en entrant sur la glace).
+   */
+  extend?: boolean;
 }
 
 /**
@@ -128,7 +140,7 @@ export class Track {
    * affiché avec le retard d'interpolation).
    */
   moveTo(x: number, y: number, durationMs: number, now: number, opts: MoveOptions = {}): void {
-    const { deferStepBack = false, delayMs = 0, far = false } = opts;
+    const { deferStepBack = false, delayMs = 0, far = false, extend = false } = opts;
     if (x === this.cellX && y === this.cellY) {
       this.deferred = null; // la prédiction est revenue sur ses pas : rien à montrer
       return;
@@ -136,12 +148,23 @@ export class Track {
     if (this.deferred && this.deferred.x === x && this.deferred.y === y) return;
     this.deferred = null;
     const step = Math.max(Math.abs(x - this.cellX), Math.abs(y - this.cellY));
-    const duration = step === 1 || far ? durationMs : Math.min(CORRECTION_MS, durationMs);
+    let duration = step === 1 || far ? durationMs : Math.min(CORRECTION_MS, durationMs);
+    if (extend && step === 1) duration += EXTEND_SHARE * Math.max(0, this.glide.start + this.glide.duration - now);
     if (deferStepBack && this.isStepBack(x, y, now)) {
       this.deferred = { x, y, since: now, duration: Math.min(CORRECTION_MS, durationMs) };
       return;
     }
     this.start(x, y, duration, now, delayMs);
+  }
+
+  /**
+   * La glisse en cours repart de (x, y), position montrée par ailleurs (caisse collée à son
+   * pousseur) : le pas suivant partira de là, sans saut.
+   */
+  startFrom(x: number, y: number, now: number): void {
+    const g = this.glide;
+    const left = Math.max(STOP_MS, g.start + g.duration - now);
+    this.glide = { fromX: x, fromY: y, toX: this.cellX, toY: this.cellY, start: now, duration: left };
   }
 
   /** À appeler à chaque image : montre un recul différé qui a persisté. */

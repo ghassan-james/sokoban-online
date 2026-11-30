@@ -70,7 +70,7 @@ interface Sample {
 interface OtherTrack {
   track: Track;
   /** Pas reçus pas encore montrés : case, durée, instant (ms) de début et saut voulu. */
-  queue: { x: number; y: number; duration: number; at: number; far: boolean }[];
+  queue: { x: number; y: number; duration: number; at: number; far: boolean; forced: boolean }[];
   /** Dernière case reçue. */
   x: number;
   y: number;
@@ -258,7 +258,7 @@ export class RemoteSession implements Session {
     for (const [id, o] of this.others) {
       while (o.queue.length > 0 && o.queue[0]!.at <= t) {
         const m = o.queue.shift()!;
-        o.track.moveTo(m.x, m.y, m.duration, m.at, { far: m.far });
+        o.track.moveTo(m.x, m.y, m.duration, m.at, { far: m.far, extend: m.forced });
       }
       const p = o.track.position(t);
       out.push({ id, x: p.x, y: p.y });
@@ -409,7 +409,7 @@ export class RemoteSession implements Session {
       const far = teleported.has(p.id);
       const duration = cause ? forcedMoveMs(cause) : far ? REMOTE_TELEPORT_MS : moveDurationMs(p.lastMove ?? 'walk');
       const last = o.queue[o.queue.length - 1];
-      o.queue.push({ x: p.x, y: p.y, duration, at: last ? Math.max(at, last.at) : at, far });
+      o.queue.push({ x: p.x, y: p.y, duration, at: last ? Math.max(at, last.at) : at, far, forced: !!cause });
       o.x = p.x;
       o.y = p.y;
     }

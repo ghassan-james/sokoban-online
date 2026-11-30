@@ -3,10 +3,11 @@
 // (30, 60, 120 et 144 Hz, avec ou sans gigue des images).
 
 import { describe, expect, it } from 'vitest';
-import { parseLevel } from '@sokoban/core';
+import { parseLevel, TICK_MS } from '@sokoban/core';
 import type { Dir, GameState } from '@sokoban/core';
 import { LocalSession } from '../src/session/LocalSession';
-import { attachedBoxAt, moveDurationMs, Track, type PushAttach } from '../src/render/motion';
+import { attachedBoxAt, forcedMoveMs, moveDurationMs, Track, type PushAttach } from '../src/render/motion';
+import { forcedMovers } from '../src/render/terrainLook';
 
 const CORRIDOR = parseLevel(
   'test/couloir',
@@ -109,6 +110,46 @@ describe('fluidité de la poussée', () => {
       const pushStart = frames.find((f) => f.boxX > start)!.t;
       const v = speeds(frames, pushStart + 250, pushStart + 380);
       for (const s of v) expect(s).toBeGreaterThan(0);
+    });
+  }
+});
+
+describe('fluidité sur la glace', () => {
+  const ICE = parseLevel(
+    'test/glace',
+    ['name: Glace', 'world: glace', '---', '################', '#@=========    #', '#            $.#', '################'].join('\n'),
+  );
+
+  for (const phase of [0, TICK_MS]) {
+    it(`entrée sur la glace (phase ${phase} ms) : pas de pic de vitesse, puis 1 case par glissade`, () => {
+      const session = new LocalSession(ICE, 600);
+      const track = new Track(1, 1);
+      let now = 0;
+      session.onChange((st: GameState, events, at) => {
+        const p = st.players[0]!;
+        if (p.x === track.cellX) return;
+        // Comme BoardView : un déplacement forcé prolonge le pas qu'il interrompt.
+        const cause = forcedMovers(events).players.get(0);
+        track.moveTo(p.x, p.y, cause ? forcedMoveMs(cause) : moveDurationMs(p.lastMove ?? 'walk'), at ?? now, { extend: !!cause });
+      });
+      session.update(phase, phase);
+      let last = phase;
+      let prev = 1;
+      const slide = 1000 / forcedMoveMs('ice');
+      let peak = 0;
+      session.setIntent('right');
+      for (let k = 1; k < 90; k++) {
+        now = phase + (k * 1000) / 60;
+        if (now > phase + 140) session.setIntent(null);
+        session.update(now - last, now);
+        last = now;
+        const x = track.position(now).x;
+        peak = Math.max(peak, (x - prev) * 60);
+        prev = x;
+      }
+      // Avant : 13,2 cases/s au premier pas de glissade (32 % de trop).
+      expect(peak).toBeLessThan(slide * 1.2);
+      expect(session.state.players[0]!.x).toBe(11);
     });
   }
 });
