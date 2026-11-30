@@ -3,8 +3,19 @@
 // le serveur multijoueur et le futur solveur exécutent exactement ce code.
 
 import { terrainAt } from './level';
+import { levelCharges } from './powers';
 import { DIAGONAL_TICKS, isDiagonal, PUSH_TICKS, TICK_MS, TURN_TICKS, WALK_TICKS } from './types';
-import type { BoxState, Dir, GameEvent, GameState, GameStatus, LevelDef, MoveKind, PlayerState } from './types';
+import type {
+  BoxState,
+  Dir,
+  GameEvent,
+  GameState,
+  GameStatus,
+  LevelDef,
+  MoveKind,
+  PlayerState,
+  PowerId,
+} from './types';
 
 const DELTA: Record<Dir, { dx: number; dy: number }> = {
   up: { dx: 0, dy: -1 },
@@ -19,12 +30,23 @@ const DELTA: Record<Dir, { dx: number; dy: number }> = {
 
 const COOLDOWN: Record<MoveKind, number> = { walk: WALK_TICKS, diagonal: DIAGONAL_TICKS, push: PUSH_TICKS };
 
-export function createState(level: LevelDef, playerCount: 1 | 2 | 3 | 4, timeLimitSec: number | null): GameState {
+/**
+ * État initial du niveau. `powers` = pouvoirs débloqués (voir `unlockedPowers`) : chaque joueur
+ * reçoit les charges du niveau pour ceux-là, et 0 pour les autres.
+ */
+export function createState(
+  level: LevelDef,
+  playerCount: 1 | 2 | 3 | 4,
+  timeLimitSec: number | null,
+  powers: readonly PowerId[] = [],
+): GameState {
   if (playerCount > level.starts.length) {
     throw new Error(
       `Niveau ${level.id} : ${playerCount} joueur(s) demandé(s), ${level.starts.length} départ(s) disponible(s)`,
     );
   }
+  const charges = levelCharges(level);
+  for (const p of Object.keys(charges) as PowerId[]) if (!powers.includes(p)) charges[p] = 0;
   return {
     tick: 0,
     ticksLeft: timeLimitSec === null ? null : (timeLimitSec * 1000) / TICK_MS,
@@ -39,6 +61,7 @@ export function createState(level: LevelDef, playerCount: 1 | 2 | 3 | 4, timeLim
       facing: 'down' as Dir,
       cooldown: 0,
       lastMove: null,
+      charges: { ...charges },
     })),
   };
 }
@@ -76,6 +99,8 @@ interface Move {
  */
 interface Chain {
   dir: Dir;
+  /** Pouvoir utilisé (chaîne d'un seul joueur, qui ne pousse rien au sens habituel). */
+  power?: PowerId;
   members: number[];
   /** Ce que la tête pousse, s'il y a lieu. */
   pushed: { kind: 'player' | 'box'; id: number } | null;
@@ -86,10 +111,15 @@ interface Chain {
 const cellKey = (x: number, y: number): string => `${x},${y}`;
 const entityKey = (kind: 'player' | 'box', id: number): string => `${kind}:${id}`;
 
+/**
+ * Un tick de jeu. `intents[i]` = direction du joueur i ; `actions[i]` = pouvoir qu'il utilise.
+ * Un pouvoir se consomme comme une intention (joueur vivant et prêt) et passe avant la direction.
+ */
 export function step(
   level: LevelDef,
   state: GameState,
   intents: (Dir | null)[],
+  actions: (PowerId | null)[] = [],
 ): { state: GameState; events: GameEvent[] } {
   if (state.status !== 'playing') return { state, events: [] };
 
@@ -101,9 +131,13 @@ export function step(
   for (const p of players) p.cooldown = Math.max(0, p.cooldown - 1);
 
   // --- 2. Acteurs : vivants, prêts, avec une intention ---------------------
+  // Un pouvoir remplace la direction du même tick.
+  const actorPower: (PowerId | null)[] = players.map((p) =>
+    p.alive && p.cooldown === 0 ? (actions[p.id] ?? null) : null,
+  );
   const actorDir: (Dir | null)[] = players.map((p) => {
     const d = intents[p.id] ?? null;
-    return p.alive && p.cooldown === 0 ? d : null;
+    return p.alive && p.cooldown === 0 && actorPower[p.id] === null ? d : null;
   });
 
   // Occupation des cases au début du tick (les fantômes n'occupent rien).
@@ -199,7 +233,11 @@ export function step(
       if (chain.ok) chain.pushed = { kind: 'box', id: boxId };
     } else if (playerId !== undefined) {
       // Coéquipier : poussable seulement s'il ne bouge pas lui-même et ne se tourne pas.
-      chain.ok = actorDir[playerId] === null && !turned.has(playerId) && isFree(tx + dx, ty + dy);
+      chain.ok =
+        actorDir[playerId] === null &&
+        actorPower[playerId] === null &&
+        !turned.has(playerId) &&
+        isFree(tx + dx, ty + dy);
       if (chain.ok) chain.pushed = { kind: 'player', id: playerId };
     } else {
       chain.ok = true; // case vide
@@ -214,6 +252,46 @@ export function step(
         chain.moves.push({ ...chain.pushed, toX: tx + dx, toY: ty + dy });
       }
     }
+  }
+
+  // --- 4 bis. Pouvoirs : un joueur seul, dans la direction où il regarde ---
+  // Toutes les cases d'arrivée sont vérifiées sur l'instantané du début du tick ;
+  // les conflits avec les autres chaînes sont ensuite traités comme pour les pas.
+  for (const p of players) {
+    const power = actorPower[p.id];
+    if (!power) continue;
+    const chain: Chain = { dir: p.facing, power, members: [p.id], pushed: null, moves: [], ok: false };
+    chains.push(chain);
+    chainOf.set(p.id, chain);
+    if (p.charges[power] <= 0 || isDiagonal(p.facing)) continue;
+    const { dx, dy } = DELTA[p.facing];
+    const box1 = boxAt.get(cellKey(p.x + dx, p.y + dy));
+    if (power === 'aimant') {
+      // Caisse devant, case libre derrière : le joueur recule, la caisse prend sa place.
+      if (box1 === undefined || !isFree(p.x - dx, p.y - dy)) continue;
+      chain.moves.push({ kind: 'player', id: p.id, toX: p.x - dx, toY: p.y - dy });
+      chain.moves.push({ kind: 'box', id: box1, toX: p.x, toY: p.y });
+    } else if (power === 'double') {
+      // Deux caisses alignées (lourdes ou non) et une case libre après : tout avance d'une case.
+      const box2 = boxAt.get(cellKey(p.x + 2 * dx, p.y + 2 * dy));
+      if (box1 === undefined || box2 === undefined || !isFree(p.x + 3 * dx, p.y + 3 * dy)) continue;
+      chain.moves.push({ kind: 'player', id: p.id, toX: p.x + dx, toY: p.y + dy });
+      chain.moves.push({ kind: 'box', id: box1, toX: p.x + 2 * dx, toY: p.y + 2 * dy });
+      chain.moves.push({ kind: 'box', id: box2, toX: p.x + 3 * dx, toY: p.y + 3 * dy });
+    } else {
+      // Téléporteur : première caisse en ligne droite ; les murs arrêtent la vue, pas les joueurs.
+      let x = p.x + dx;
+      let y = p.y + dy;
+      while (terrainAt(level, x, y) !== 'wall' && !boxAt.has(cellKey(x, y))) {
+        x += dx;
+        y += dy;
+      }
+      const target = boxAt.get(cellKey(x, y));
+      if (target === undefined) continue;
+      chain.moves.push({ kind: 'player', id: p.id, toX: x, toY: y });
+      chain.moves.push({ kind: 'box', id: target, toX: p.x, toY: p.y });
+    }
+    chain.ok = true;
   }
 
   // --- 5. Conflits, jusqu'à stabilité --------------------------------------
@@ -260,7 +338,11 @@ export function step(
   for (const c of chains) {
     if (!c.ok) continue;
     // Toute la chaîne (et le joueur poussé) prend le délai de la poussée.
-    const kind: MoveKind = isDiagonal(c.dir) ? 'diagonal' : c.pushed ? 'push' : 'walk';
+    const kind: MoveKind = c.power ? 'push' : isDiagonal(c.dir) ? 'diagonal' : c.pushed ? 'push' : 'walk';
+    if (c.power) {
+      const p = players[c.members[0]!]!;
+      p.charges = { ...p.charges, [c.power]: p.charges[c.power] - 1 };
+    }
     for (const m of c.moves) {
       if (m.kind === 'player') {
         const p = players[m.id]!;
@@ -288,6 +370,10 @@ export function step(
     if (!chain) continue;
     if (!chain.ok) {
       events.push({ type: 'blocked', player: p.id });
+      continue;
+    }
+    if (chain.power) {
+      events.push({ type: 'powerUsed', player: p.id, power: chain.power });
       continue;
     }
     events.push({ type: 'moved', player: p.id });

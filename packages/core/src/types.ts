@@ -23,6 +23,12 @@ export const WORLDS: readonly WorldId[] = [
   'espace',
 ];
 
+/** Pouvoirs : gant aimant, poussée double, téléporteur. */
+export type PowerId = 'aimant' | 'double' | 'teleport';
+
+/** Les pouvoirs, dans l'ordre de leur déblocage. */
+export const POWER_IDS: readonly PowerId[] = ['aimant', 'double', 'teleport'];
+
 export interface Vec {
   x: number;
   y: number;
@@ -44,6 +50,8 @@ export interface LevelDef {
   boxes: BoxDef[];
   /** starts[0] = joueur 1 ; longueur 1 à 4. */
   starts: Vec[];
+  /** Charges données par l'en-tête `powers:` (les pouvoirs absents gardent la valeur par défaut du monde). */
+  powers?: Partial<Record<PowerId, number>>;
 }
 
 /** Durée d'un tick de simulation (20 ticks/s). */
@@ -78,6 +86,8 @@ export interface PlayerState {
   cooldown: number;
   /** Dernier déplacement réussi (null tant que le joueur n'a pas bougé). */
   lastMove: MoveKind | null;
+  /** Charges restantes de chaque pouvoir pour ce niveau (0 si le pouvoir n'est pas débloqué). */
+  charges: Record<PowerId, number>;
 }
 
 export type GameStatus = 'playing' | 'won' | 'lost';
@@ -98,6 +108,7 @@ export type GameEvent =
   | { type: 'turned'; player: number }
   | { type: 'pushedBox'; player: number; box: number }
   | { type: 'pushedPlayer'; player: number; target: number }
+  | { type: 'powerUsed'; player: number; power: PowerId }
   | { type: 'boxOnGoal'; box: number }
   | { type: 'won' }
   | { type: 'lost'; reason: 'time' };

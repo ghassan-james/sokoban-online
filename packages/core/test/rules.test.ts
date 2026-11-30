@@ -37,6 +37,8 @@ const facing = (s: GameState, d: Dir, ids?: number[]): GameState => ({
   players: s.players.map((p) => (ids === undefined || ids.includes(p.id) ? { ...p, facing: d } : p)),
 });
 
+const NO_CHARGES = { aimant: 0, double: 0, teleport: 0 };
+
 describe('createState', () => {
   it('builds initial state', () => {
     const l = lvl('######\n#@2$.#\n######');
@@ -47,8 +49,8 @@ describe('createState', () => {
     expect(s.playerCount).toBe(2);
     expect(s.boxes).toEqual([{ id: 0, x: 3, y: 1, weight: 1 }]);
     expect(s.players).toEqual([
-      { id: 0, x: 1, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null },
-      { id: 1, x: 2, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null },
+      { id: 0, x: 1, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null, charges: NO_CHARGES },
+      { id: 1, x: 2, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null, charges: NO_CHARGES },
     ]);
   });
 

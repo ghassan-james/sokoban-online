@@ -29,10 +29,10 @@
 ## Tâches
 
 ### Task 1 : Moteur — pouvoirs
-- [ ] `PowerId = 'aimant' | 'double' | 'teleport'` ; `unlockedPowers(unlockedMain)` ; en-tête `powers:` ; charges par joueur dans `PlayerState` (`charges: Record<PowerId, number>`) ; `createState(level, playerCount, timeLimitSec, powers)`.
-- [ ] `step(level, state, intents, actions?)` : `actions[i]: PowerId | null`, consommée comme une intention quand le joueur peut agir ; coût `PUSH_TICKS`.
-- [ ] Gant aimant : caisse en `P+d`, case `P-d` libre → joueur en `P-d`, caisse en `P`. Poussée double : caisses en `P+d` et `P+2d`, `P+3d` libre → les deux avancent, le joueur aussi (caisses lourdes comptées comme normales). Téléporteur : première caisse vue en ligne droite (les murs arrêtent la vue, les joueurs non) → le joueur et la caisse échangent leurs places.
-- [ ] Événements `powerUsed { player, power }`. Tests pour chaque pouvoir, chaque échec, les charges et un conflit en coop.
+- [x] `PowerId = 'aimant' | 'double' | 'teleport'` ; `unlockedPowers(unlockedMain)` ; en-tête `powers:` ; charges par joueur dans `PlayerState` (`charges: Record<PowerId, number>`) ; `createState(level, playerCount, timeLimitSec, powers)`.
+- [x] `step(level, state, intents, actions?)` : `actions[i]: PowerId | null`, consommée comme une intention quand le joueur peut agir ; coût `PUSH_TICKS`.
+- [x] Gant aimant : caisse en `P+d`, case `P-d` libre → joueur en `P-d`, caisse en `P`. Poussée double : caisses en `P+d` et `P+2d`, `P+3d` libre → les deux avancent, le joueur aussi (caisses lourdes comptées comme normales). Téléporteur : première caisse vue en ligne droite (les murs arrêtent la vue, les joueurs non) → le joueur et la caisse échangent leurs places.
+- [x] Événements `powerUsed { player, power }`. Tests pour chaque pouvoir, chaque échec, les charges et un conflit en coop.
 
 ### Task 2 : Moteur — objets, mort, fantômes, obstacles du Canyon et du Volcan
 - [ ] Symboles et en-tête documentés dans `levels/README.md`. Objets : sablier, charge, cœur, retour arrière ; un objet peut être caché sous une caisse.

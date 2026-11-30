@@ -4,3 +4,4 @@ export { createState, step, effectiveWeight, canStillWin, isBoxOnGoal } from './
 export * from './protocol';
 export { nextLevelId, unlockedAfterWin } from './progression';
 export * from './avatar';
+export { POWER_UNLOCK_LEVEL, unlockedPowers, levelCharges } from './powers';

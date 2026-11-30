@@ -1,5 +1,5 @@
-import { WORLDS } from './types';
-import type { BoxDef, LevelDef, Terrain, Vec, WorldId } from './types';
+import { POWER_IDS, WORLDS } from './types';
+import type { BoxDef, LevelDef, PowerId, Terrain, Vec, WorldId } from './types';
 
 const HEAVY: Record<string, 2 | 3 | 4> = { A: 2, B: 3, C: 4, a: 2, b: 3, c: 4 };
 
@@ -19,7 +19,7 @@ export function parseLevel(id: string, text: string): LevelDef {
     const c = line.indexOf(':');
     if (c < 0) fail(`ligne d'en-tête invalide « ${line} » (ligne ${i + 1})`);
     const key = line.slice(0, c).trim();
-    if (key !== 'name' && key !== 'world' && key !== 'time') {
+    if (key !== 'name' && key !== 'world' && key !== 'time' && key !== 'powers') {
       fail(`clé d'en-tête inconnue « ${key} » (ligne ${i + 1})`);
     }
     header.set(key, line.slice(c + 1).trim());
@@ -35,6 +35,21 @@ export function parseLevel(id: string, text: string): LevelDef {
   if (time !== undefined) {
     if (!/^\d+$/.test(time) || Number(time) <= 0) fail(`durée invalide « ${time} »`);
     timeLimitSec = Number(time);
+  }
+
+  // powers: aimant=3 double=0 teleport=1 (chaque pouvoir au plus une fois, charges entières >= 0)
+  let powers: Partial<Record<PowerId, number>> | undefined;
+  const powersText = header.get('powers');
+  if (powersText !== undefined) {
+    powers = {};
+    for (const token of powersText.split(/\s+/).filter((t) => t !== '')) {
+      const m = /^([a-z]+)=(\d+)$/.exec(token);
+      if (!m) fail(`charge de pouvoir invalide « ${token} » (attendu : aimant=2)`);
+      const power = m![1]! as PowerId;
+      if (!POWER_IDS.includes(power)) fail(`pouvoir inconnu « ${m![1]} »`);
+      if (powers[power] !== undefined) fail(`pouvoir « ${power} » en double`);
+      powers[power] = Number(m![2]);
+    }
   }
 
   const rows = lines.slice(sep + 1);
@@ -127,6 +142,7 @@ export function parseLevel(id: string, text: string): LevelDef {
     terrain,
     boxes,
     starts,
+    ...(powers ? { powers } : {}),
   };
 }
 
