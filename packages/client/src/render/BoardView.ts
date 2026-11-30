@@ -48,7 +48,7 @@ import {
   TURN_PIVOT_MS,
   type PushAttach,
 } from './motion';
-import { animatedCells, cellsKey, conveyorFrame, forcedMovers, itemHidden, overlayAt } from './terrainLook';
+import { animatedCells, cellsKey, conveyorFrame, forcedMovers, itemHidden, overlayAt, type Overlay } from './terrainLook';
 import { playerPose, type AvatarPose } from '../avatar/frames';
 import { avatarScale } from '../avatar/storage';
 import { alphaBounds, fitInBox, VISIBLE_FRAME } from './sprite';
@@ -219,6 +219,27 @@ interface OverlaySprite {
   y: number;
   /** Décalage de l'animation de la lave (cases voisines désynchronisées). */
   phase: number;
+  /** Image de la case pour le dernier état (calculée à chaque sync, pas à chaque image). */
+  look: Overlay | null;
+  /** Dernière image posée, et la mise en page pour laquelle position et taille sont à jour. */
+  frame: string;
+  placedFor: number;
+}
+
+/** Noms des images animées, calculés une fois (pas de chaîne construite à chaque image). */
+const LAVA_NAMES = Array.from({ length: LAVA_FRAMES }, (_, i) => `lava${i}`);
+const CONVEYOR_NAMES = Array.from({ length: CONVEYOR_FRAMES }, (_, i) => `conveyor${i}`);
+/** Rayon et taille de création des halos et ombres des objets (agrandis par setScale). */
+const HALO_RADIUS = 10;
+const SHADOW_W = 10;
+const SHADOW_H = 4;
+
+/**
+ * Change la profondeur seulement si elle change : chaque setDepth demande un nouveau tri de toute
+ * la liste d'affichage, et le plateau en faisait un à chaque image.
+ */
+function setDepthIfChanged(o: { depth: number; setDepth(d: number): unknown }, depth: number): void {
+  if (o.depth !== depth) o.setDepth(depth);
 }
 
 export interface BoardViewOptions {
@@ -270,6 +291,10 @@ export class BoardView {
   private state: GameState;
   private drawnCells: Readonly<Record<number, Terrain>> = {};
   private doors = false;
+  /** Change à chaque layout() : les images fixes (cases animées) se replacent une fois. */
+  private layoutVersion = 0;
+  /** Cadre « partie visible » de chaque texture de joueur déjà mesurée. */
+  private readonly frames = new Map<string, { name: string | undefined; w: number; h: number }>();
 
   constructor(
     private readonly scene: Phaser.Scene,
@@ -293,15 +318,15 @@ export class BoardView {
       const img = add.image(0, 0, '__DEFAULT').setOrigin(0.5, (OVERLAY_H - 0.5) / OVERLAY_H).setVisible(false);
       const angle = CONVEYOR_ANGLE[level.terrain[i]!];
       if (angle !== undefined) img.setRotation(angle);
-      this.overlays.push({ img, x, y, phase: Math.floor(hash2(x, y, 7) * LAVA_FRAMES) });
+      this.overlays.push({ img, x, y, phase: Math.floor(hash2(x, y, 7) * LAVA_FRAMES), look: null, frame: '', placedFor: -1 });
     }
     level.items.forEach((def, id) => {
       const item: ItemState = { ...def, id };
       const icon: IconName = def.kind === 'charge' ? (def.power ?? 'aimant') : def.kind;
-      const shadow = add.ellipse(0, 0, 10, 4, 0x000000, 0.22);
+      const shadow = add.ellipse(0, 0, SHADOW_W, SHADOW_H, 0x000000, 0.22);
       const halo =
         def.kind === 'charge'
-          ? add.circle(0, 0, 10, POWER_COLOR[def.power ?? 'aimant'], 0.28)
+          ? add.circle(0, 0, HALO_RADIUS, POWER_COLOR[def.power ?? 'aimant'], 0.28)
           : null;
       const img = add.image(0, 0, ICONS_KEY, icon).setOrigin(0.5);
       this.items.push({ item, img, shadow, halo, present: true });
@@ -355,6 +380,7 @@ export class BoardView {
   /** Repositionne tout pour une nouvelle taille de case (sans recréer les objets). */
   layout(l: BoardLayout): void {
     this.current = l;
+    this.layoutVersion++;
     this.layoutDecor();
     this.update(this.lastNow);
   }
@@ -404,7 +430,10 @@ export class BoardView {
       tex.add(name, 0, o.x, o.y, c, Math.round(OVERLAY_H * c));
     });
     tex.refresh();
-    for (const o of this.overlays) o.img.setTexture(this.overlayKey, OVERLAY_FRAMES[0]);
+    for (const o of this.overlays) {
+      o.img.setTexture(this.overlayKey, OVERLAY_FRAMES[0]);
+      o.frame = '';
+    }
   }
 
   /** Affiche un pseudo au-dessus de chaque joueur (index = joueur de la partie). */
@@ -457,6 +486,7 @@ export class BoardView {
     this.lastNow = Math.max(this.lastNow, now);
     this.state = state;
     this.doors = doorsOpen(this.level, state);
+    for (const o of this.overlays) o.look = overlayAt(this.level, state, o.x, o.y, this.doors);
     // Poussées et pouvoirs des joueurs distants : affichés avec leur retard d'interpolation.
     const remoteBoxes = new Set<number>();
     let localPushedByRemote = false;
@@ -726,16 +756,13 @@ export class BoardView {
           m.gem?.setVisible(false);
         }
       }
-      m.img
-        .setPosition(this.px(p.x + 0.5), this.py(p.y + 0.5 + sink))
-        .setDisplaySize(size, size)
-        .setAlpha(alpha)
-        .setDepth(this.depthAt(p.y + 1));
-      m.gem
-        ?.setPosition(this.px(p.x + 0.5), this.py(p.y + 0.5 + sink))
-        .setDisplaySize(size * 0.5, size * 0.5)
-        .setAlpha(alpha)
-        .setDepth(this.depthAt(p.y + 1) + 0.001);
+      const boxDepth = this.depthAt(p.y + 1);
+      m.img.setPosition(this.px(p.x + 0.5), this.py(p.y + 0.5 + sink)).setDisplaySize(size, size).setAlpha(alpha);
+      setDepthIfChanged(m.img, boxDepth);
+      if (m.gem) {
+        m.gem.setPosition(this.px(p.x + 0.5), this.py(p.y + 0.5 + sink)).setDisplaySize(size * 0.5, size * 0.5).setAlpha(alpha);
+        setDepthIfChanged(m.gem, boxDepth + 0.001);
+      }
     }
 
     this.players.forEach((m, i) => {
@@ -823,13 +850,14 @@ export class BoardView {
       const key = this.playerTexture(i, m.facing, playerPose({ pushing: pushPose, moving: moving && !forced, travel: m.travel, blink }));
       const frame = this.visibleFrame(key);
       const fit = fitInBox(frame.w, frame.h, tile * PLAYER_WIDTH * this.playerScale, tile * PLAYER_HEIGHT * this.playerScale);
+      // Texture changée seulement au changement de pose ou de direction (setTexture recalcule le cadre).
+      if (m.img.texture.key !== key || (frame.name !== undefined && m.img.frame.name !== frame.name)) m.img.setTexture(key, frame.name);
       m.img
-        .setTexture(key, frame.name)
         .setDisplaySize(fit.w * sx, fit.h * sy)
         .setPosition(this.px(p.x + 0.5) + shake, this.py(p.y + 1 + lean - lift))
         .setRotation(angle)
-        .setAlpha(alpha)
-        .setDepth(depth);
+        .setAlpha(alpha);
+      setDepthIfChanged(m.img, depth);
       if (tint === 0xffffff && !fill) m.img.clearTint();
       else m.img.setTint(tint).setTintMode(fill ? Phaser.TintModes.FILL : Phaser.TintModes.MULTIPLY);
     });
@@ -840,22 +868,26 @@ export class BoardView {
   private updateOverlays(now: number): void {
     if (!this.overlayTexture) return;
     const { tile } = this.current;
+    const lavaStep = Math.floor(now / LAVA_STEP_MS);
+    const belt = CONVEYOR_NAMES[conveyorFrame(now, CONVEYOR_FRAMES)]!;
     for (const o of this.overlays) {
-      const look = overlayAt(this.level, this.state, o.x, o.y, this.doors);
+      const look = o.look;
       if (!look) {
-        o.img.setVisible(false);
+        if (o.img.visible) o.img.setVisible(false);
         continue;
       }
-      let frame: string = look;
-      if (look === 'lava') frame = `lava${(Math.floor(now / LAVA_STEP_MS) + o.phase) % LAVA_FRAMES}`;
-      else if (look === 'conveyor') frame = `conveyor${conveyorFrame(now, CONVEYOR_FRAMES)}`;
+      const frame = look === 'lava' ? LAVA_NAMES[(lavaStep + o.phase) % LAVA_FRAMES]! : look === 'conveyor' ? belt : look;
+      if (frame !== o.frame) {
+        o.img.setFrame(frame);
+        o.frame = frame;
+      }
+      if (!o.img.visible) o.img.setVisible(true);
+      if (o.placedFor !== this.layoutVersion) {
+        o.placedFor = this.layoutVersion;
+        o.img.setPosition(this.px(o.x + 0.5), this.py(o.y + 0.5)).setDisplaySize(tile, tile * OVERLAY_H);
+      }
       const standing = look === 'doorClosed' || look === 'turret' || look === 'turretCharge' || look === 'spikesOut';
-      o.img
-        .setFrame(frame)
-        .setVisible(true)
-        .setPosition(this.px(o.x + 0.5), this.py(o.y + 0.5))
-        .setDisplaySize(tile, tile * OVERLAY_H)
-        .setDepth(standing ? this.depthAt(o.y + 1) - (look === 'spikesOut' ? 0.02 : 0.005) : DEPTH.floor);
+      setDepthIfChanged(o.img, standing ? this.depthAt(o.y + 1) - (look === 'spikesOut' ? 0.02 : 0.005) : DEPTH.floor);
     }
   }
 
@@ -875,12 +907,15 @@ export class BoardView {
       const cx = this.px(x + 0.5);
       const cy = this.py(y + 0.45 - bob);
       const depth = this.depthAt(y + 1) - 0.01;
-      s.shadow.setPosition(cx, this.py(y + 0.82)).setSize(size * (0.75 - bob), size * 0.22).setDepth(depth - 0.001);
-      s.halo
-        ?.setPosition(cx, cy)
-        .setRadius(size * (0.55 + 0.08 * Math.sin(now / 260 + id)))
-        .setDepth(depth - 0.0005);
-      s.img.setPosition(cx, cy).setDisplaySize(size, size).setDepth(depth);
+      // Échelle plutôt que setSize / setRadius, qui reconstruisent la forme (allocations) à chaque image.
+      s.shadow.setPosition(cx, this.py(y + 0.82)).setScale((size * (0.75 - bob)) / SHADOW_W, (size * 0.22) / SHADOW_H);
+      setDepthIfChanged(s.shadow, depth - 0.001);
+      if (s.halo) {
+        s.halo.setPosition(cx, cy).setScale((size * (0.55 + 0.08 * Math.sin(now / 260 + id))) / HALO_RADIUS);
+        setDepthIfChanged(s.halo, depth - 0.0005);
+      }
+      s.img.setPosition(cx, cy).setDisplaySize(size, size);
+      setDepthIfChanged(s.img, depth);
     }
   }
 
@@ -889,6 +924,15 @@ export class BoardView {
    * transparentes), créé à la première demande. Texture illisible : cadre d'origine.
    */
   private visibleFrame(key: string): { name: string | undefined; w: number; h: number } {
+    const cached = this.frames.get(key);
+    // Une texture d'avatar libérée puis recréée garde la même clé et le même cadre.
+    if (cached && this.scene.textures.exists(key)) return cached;
+    const found = this.measureFrame(key);
+    if (found.name !== undefined) this.frames.set(key, found);
+    return found;
+  }
+
+  private measureFrame(key: string): { name: string | undefined; w: number; h: number } {
     const tex = this.scene.textures.get(key);
     let frame = tex.has(TRIM_FRAME) ? tex.get(TRIM_FRAME) : null;
     if (!frame && !this.untrimmable.has(key)) {
