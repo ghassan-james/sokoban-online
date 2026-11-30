@@ -1,7 +1,6 @@
 // Préchargement des images, puis menu (ou niveau demandé par ?niveau=).
 
 import * as Phaser from 'phaser';
-import { WORLDS } from '@sokoban/core';
 import { PARTS_KEY, ZONES_KEY } from '../avatar/parts';
 import { assetManifest, BACKGROUND_KEY } from '../themes';
 
@@ -23,7 +22,7 @@ export class BootScene extends Phaser.Scene {
 
     this.load.setPath(import.meta.env.BASE_URL);
     this.load.image(BACKGROUND_KEY, 'assets/background.webp');
-    for (const [key, url] of assetManifest(WORLDS)) this.load.image(key, url);
+    for (const [key, url] of assetManifest()) this.load.image(key, url);
     // Pièces des personnages (variantes du perso de base).
     this.load.image(PARTS_KEY, `assets/sprites/${PARTS_KEY}.png`);
     this.load.image(ZONES_KEY, `assets/sprites/${ZONES_KEY}.png`);

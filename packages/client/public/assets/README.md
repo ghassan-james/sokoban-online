@@ -1,16 +1,15 @@
 # Assets du client
 
-Générés par `tools/legacy/build_assets.py` à partir de l'ancien jeu (ne pas éditer à la main).
-
 ```
-themes/<monde>/            monde = classique | prairie | canyon | volcan | glace | ciel | espace
-  floor_a.png … floor_d.png      128x128
-  wall_<variante>.png            128x128 ; variante = center, top, bottom, left, right,
-                                 top_left, top_right, bottom_left, bottom_right
-  border_<côté>.png              côté = top, bottom, left, right ; plus grand côté <= 512 px
-  corner_<coin>.png              coin = top_left, top_right, bottom_left, bottom_right ; <= 512 px
-themes/espace/floor_large.png    <= 1024 px
-sprites/                         128x128 : box, boxOnTarget, goal,
+sprites/                         128x128 : box, boxOnTarget,
                                  playerUp, playerDown, playerLeft, playerRight (.png)
+                                 générés par `tools/legacy/build_assets.py` (ne pas éditer à la main)
+sprites/avatarParts.png          pièces des personnages, générées par `tools/assets/avatar_parts.py`
+sprites/avatarZones.png          zones à recolorer, idem
 background.webp                  largeur 1920
 ```
+
+Le décor des 7 mondes (sols, murs, objectifs, cadres) n'utilise plus d'images : il est dessiné
+par le code, une fois par taille de case, dans `src/render/decor/` (palettes dans `palettes.ts`).
+`tools/legacy/build_assets.py` produit encore les anciennes images `themes/` et `goal.png` : elles
+ne sont plus utilisées par le jeu et ne sont plus dans le dépôt.
