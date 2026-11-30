@@ -17,6 +17,17 @@ describe('LocalSession', () => {
     expect(s.state.tick).toBe(3);
   });
 
+  it("date chaque tick de l'instant où il tombait (nowMs moins le reste accumulé)", () => {
+    const s = new LocalSession(level, 180);
+    const at: (number | undefined)[] = [];
+    s.onChange((_st, _ev, t) => at.push(t));
+    s.update(30, 1000); // aucun tick
+    s.update(90, 1090); // 120 ms cumulés : ticks à 50 et 100 ms, reste 20 ms
+    expect(at).toEqual([1090 - 20 - TICK_MS, 1090 - 20]);
+    s.update(TICK_MS); // sans horloge : pas de date
+    expect(at[2]).toBeUndefined();
+  });
+
   it('exécute au plus 5 ticks par update et jette le surplus', () => {
     const s = new LocalSession(level, 180);
     s.update(10_000);

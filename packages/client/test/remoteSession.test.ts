@@ -48,7 +48,7 @@ describe('RemoteSession', () => {
     // RTT initial 100 ms → 2 ticks d'avance, sans intention locale : simple avance sans entrée.
     const expected = step(LEVEL, step(LEVEL, next, [null, null]).state, [null, null]).state;
     expect(s.state).toEqual(expected);
-    expect(cb).toHaveBeenCalledWith(expected, msg.events);
+    expect(cb).toHaveBeenCalledWith(expected, msg.events, undefined);
   });
 
   it("spectateur : l'état serveur est montré tel quel (aucune prédiction)", () => {
@@ -257,6 +257,22 @@ describe('RemoteSession', () => {
     emit('state', { state: { ...state, tick: state.tick + 5 }, events: [], acks: [seq, 0] });
     expect(s.pendingCount).toBe(0);
     expect(s.rttMs).toBe(150);
+  });
+
+  it("update() date le tick prédit de l'instant où l'horizon l'a atteint", () => {
+    let now = 1000;
+    const { room, emit } = fakeRoom();
+    const s = new RemoteSession(room, LEVEL, 0, 2, () => now);
+    const at: (number | undefined)[] = [];
+    emit('state', { state: createState(LEVEL, 2, 180), events: [], acks: [0, 0] });
+    s.onChange((_st, _ev, t) => at.push(t));
+    expect(s.aheadTicks).toBe(2); // RTT initial 100 ms
+    now = 1030;
+    s.update(30);
+    expect(at).toEqual([]);
+    now = 1060; // avance 160 ms : le 3e tick est tombé à 150 ms, soit 10 ms plus tôt
+    s.update(30);
+    expect(at).toEqual([1050]);
   });
 
   it("othersView interpole les autres joueurs avec 100 ms de retard", () => {

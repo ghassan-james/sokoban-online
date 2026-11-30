@@ -87,6 +87,8 @@ export class GameScene extends Phaser.Scene {
   /** Changement de scène déjà demandé (les messages suivants sont ignorés). */
   private leaving = false;
   private firstSync = false;
+  /** Instant de l'image précédente (horloge du rendu), pour le temps réel écoulé. */
+  private lastFrameAt: number | null = null;
   private noticeText: Phaser.GameObjects.Text | null = null;
   private votesText: Phaser.GameObjects.Text | null = null;
   private noticeTimer: Phaser.Time.TimerEvent | null = null;
@@ -113,6 +115,7 @@ export class GameScene extends Phaser.Scene {
     this.startRequested = false;
     this.leaving = false;
     this.firstSync = !!data.online;
+    this.lastFrameAt = null;
     this.onlineOffs = [];
     this.noticeTimer = null;
     this.noticeText = null;
@@ -300,20 +303,26 @@ export class GameScene extends Phaser.Scene {
     return this.session instanceof RemoteSession ? this.session.now() : performance.now();
   }
 
-  override update(_time: number, delta: number): void {
+  override update(): void {
     // La manette est lue même en pause (Start, A et B y répondent).
     this.controls?.update();
-    // Pause et écran des commandes en solo : le temps est figé.
-    if (this.dialogKind !== 'pause' && !(this.dialogKind === 'editor' && !this.online)) this.session.update(delta);
+    // Temps réel écoulé, sur l'horloge du rendu : le delta de Phaser est lissé et dériverait des
+    // instants passés aux glisses (pas irréguliers). Pendant une pause, l'horloge continue mais
+    // la session n'avance pas : à la reprise, seul le temps d'une image compte.
     const now = this.now();
+    const delta = this.lastFrameAt === null ? 0 : Math.max(0, now - this.lastFrameAt);
+    this.lastFrameAt = now;
+    // Pause et écran des commandes en solo : le temps est figé.
+    if (this.dialogKind !== 'pause' && !(this.dialogKind === 'editor' && !this.online)) this.session.update(delta, now);
     if (this.session instanceof RemoteSession) this.board.setExternalPositions(this.session.othersView(now));
     this.board.update(now);
   }
 
-  private handleChange(state: GameState, events: GameEvent[]): void {
+  private handleChange(state: GameState, events: GameEvent[], at?: number): void {
     // tick 0 = état initial (restart) : on replace sans animation. En ligne, le premier état
     // reçu (ex. après une reconnexion en pleine partie) est aussi posé sans animation.
-    this.board.sync(state, state.tick > 0 && !this.firstSync, events, this.now());
+    // Les glisses partent à l'instant du tick (`at`), pas à celui de l'image qui l'a calculé.
+    this.board.sync(state, state.tick > 0 && !this.firstSync, events, at ?? this.now());
     this.firstSync = false;
     this.hud.update(this.session.serverState);
     this.updatePowerBar(state);

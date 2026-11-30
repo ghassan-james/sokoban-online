@@ -2,7 +2,12 @@
 
 import type { Dir, GameEvent, GameState, LevelDef, PowerId } from '@sokoban/core';
 
-export type ChangeListener = (state: GameState, events: GameEvent[]) => void;
+/**
+ * `at` : instant du tick qui a produit cet état (horloge passée à `update`), quand la session le
+ * connaît. Le rendu y fait partir les glisses : leur cadence suit alors exactement les ticks, et
+ * pas l'image où le tick a été calculé (sinon la vitesse affichée varie d'une image à l'autre).
+ */
+export type ChangeListener = (state: GameState, events: GameEvent[], at?: number) => void;
 
 export interface Session {
   readonly level: LevelDef;
@@ -20,8 +25,11 @@ export interface Session {
   usePower(power: PowerId): void;
   /** Retour arrière (solo) : annule le dernier pas si possible. Vrai si quelque chose a été annulé. */
   undo(): boolean;
-  /** À appeler à chaque image avec le temps écoulé. */
-  update(deltaMs: number): void;
+  /**
+   * À appeler à chaque image avec le temps réel écoulé et l'instant présent (même horloge que
+   * celle du rendu) : les ticks produits sont datés (voir ChangeListener).
+   */
+  update(deltaMs: number, nowMs?: number): void;
   /** Appelé après chaque tick (et après restart, avec events vide). Retourne un désabonnement. */
   onChange(cb: ChangeListener): () => void;
   restart(): void;

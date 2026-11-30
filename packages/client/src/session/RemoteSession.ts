@@ -222,7 +222,12 @@ export class RemoteSession implements Session {
     }
     if (ahead >= MAX_AHEAD_TICKS) lead = MAX_AHEAD_TICKS * TICK_MS;
     this.leadMs = lead;
-    if (this.aheadTicks !== before) this.repredict([]);
+    if (this.aheadTicks !== before) this.repredict([], this.horizonTickAt(now));
+  }
+
+  /** Instant (horloge de la session) où l'horizon prédit a atteint son tick actuel. */
+  private horizonTickAt(now: number): number {
+    return now - (this.leadMs - this.aheadTicks * TICK_MS);
   }
 
   /**
@@ -328,6 +333,7 @@ export class RemoteSession implements Session {
       }
     }
     this.current = predicted;
+    // Daté de la réception : un recalage part de ce qui est affiché maintenant.
     this.emit(msg.events ?? []);
   }
 
@@ -362,9 +368,9 @@ export class RemoteSession implements Session {
     return predict(this.level, this.server, this.localPlayer, this.pending, othersHeld, aheadTicks, this.ackedHeld);
   }
 
-  private repredict(events: GameEvent[]): void {
+  private repredict(events: GameEvent[], at?: number): void {
     this.current = this.predictAt(this.aheadTicks);
-    this.emit(events);
+    this.emit(events, at);
   }
 
   private othersOf(state: GameState): OtherView[] {
@@ -377,9 +383,9 @@ export class RemoteSession implements Session {
     while (this.snapshots.length > 2 && this.snapshots[0]!.at < at - SNAPSHOT_HISTORY_MS) this.snapshots.shift();
   }
 
-  private emit(events: GameEvent[]): void {
+  private emit(events: GameEvent[], at?: number): void {
     const state = this.current;
-    for (const cb of [...this.listeners]) cb(state, events);
+    for (const cb of [...this.listeners]) cb(state, events, at);
   }
 }
 

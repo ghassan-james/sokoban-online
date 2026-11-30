@@ -54,7 +54,11 @@ export class LocalSession implements Session {
     receiveInput(this.input, null, power, ++this.seq);
   }
 
-  update(deltaMs: number): void {
+  /**
+   * Avance de `deltaMs`. Avec `nowMs`, chaque tick est daté de l'instant où il tombait vraiment
+   * (`nowMs` moins le reste accumulé), et non de l'image qui le calcule.
+   */
+  update(deltaMs: number, nowMs?: number): void {
     if (this.current.status !== 'playing') {
       this.accMs = 0;
       return;
@@ -63,10 +67,12 @@ export class LocalSession implements Session {
     let ticks = Math.floor(this.accMs / TICK_MS);
     this.accMs -= ticks * TICK_MS;
     if (ticks > MAX_TICKS_PER_UPDATE) ticks = MAX_TICKS_PER_UPDATE; // surplus jeté
-    for (let i = 0; i < ticks && this.current.status === 'playing'; i++) this.tick();
+    for (let i = 0; i < ticks && this.current.status === 'playing'; i++) {
+      this.tick(nowMs === undefined ? undefined : nowMs - this.accMs - (ticks - 1 - i) * TICK_MS);
+    }
   }
 
-  private tick(): void {
+  private tick(at?: number): void {
     const { dir, power } = takeInput(this.input, this.current.players[this.localPlayer]!);
     const before = this.current;
     const { state, events } = step(this.level, before, [dir], [power]);
@@ -75,7 +81,7 @@ export class LocalSession implements Session {
       if (this.history.length > MAX_HISTORY) this.history.shift();
     }
     this.current = state;
-    this.emit(events);
+    this.emit(events, at);
   }
 
   onChange(cb: ChangeListener): () => void {
@@ -113,7 +119,7 @@ export class LocalSession implements Session {
     this.listeners.clear();
   }
 
-  private emit(events: GameEvent[]): void {
-    for (const cb of [...this.listeners]) cb(this.current, events);
+  private emit(events: GameEvent[], at?: number): void {
+    for (const cb of [...this.listeners]) cb(this.current, events, at);
   }
 }
