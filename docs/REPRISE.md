@@ -75,6 +75,13 @@ npm run dev -w @sokoban/server     # serveur coop : ws://localhost:2567
   - les cheveux longs de dos forment un gros bloc, et les pas de profil ont de petits défauts entre les jambes (invisibles à la taille du jeu) ;
   - sous Windows, le serveur local tourne à environ 62 ms par tick, et la prédiction saute parfois de 2 cases.
 
+## Chantier en cours : étape 3, mécaniques (branche `feat/pouvoirs`)
+
+- Plan : `docs/superpowers/plans/2026-11-30-etape3-mecaniques.md`. Tâches 1 à 5 faites (moteur, serveur, client) et **en ligne depuis le 30/11** (commit 3c93c3a, déployé sans relecture finale à la demande de Ghassan, limite atteinte).
+- Rapports et interfaces : `.superpowers/sdd/etape3/t1-report.md` à `t5-report.md` (dossier local, ignoré par git).
+- **À faire** : Task 6 (solveur solo dans `tools/solver/`, tutoriels 021/041/061/081/101/121, obstacles dans les niveaux de chaque monde). Elle a été interrompue avant tout commit : à relancer depuis le début. Ensuite, une relecture finale de la branche.
+- En attendant, les niveaux réels n'ont pas d'obstacles. Les pouvoirs arrivent avec les charges par défaut (gant aimant ×2 dès le niveau 21, etc.). Les niveaux de démo sont dans `levels/demo/` (en développement seulement).
+
 ## File de tâches autonomes
 
 Une tâche planifiée Claude, « Sokoban – avancée autonome », s'exécute dans le cloud toutes les 6 heures. Elle prend une tâche de cette file et ouvre une pull request. On la gère sur https://claude.ai/code/routines/trig_0195Mtzo2pd8wid9jpUrXfrT.
