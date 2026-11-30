@@ -129,7 +129,10 @@ describe('pièces des personnages', () => {
     expect([parts.width, parts.height]).toEqual([ATLAS_W, ATLAS_H]);
     expect([zones.width, zones.height]).toEqual([ATLAS_W, ATLAS_H]);
     expect(ATLAS_W).toBe((OUTFIT_COUNT * 3 + 2 * HAIR_COUNT) * CELL_W);
-    for (let i = 0; i < zones.data.length; i += 4) expect(zones.data[i]! % 16 === 0 && zones.data[i]! >> 4 < 8).toBe(true);
+    // Un seul expect (un par pixel prenait plusieurs secondes et dépassait le délai sous charge).
+    let invalid = 0;
+    for (let i = 0; i < zones.data.length; i += 4) if (!(zones.data[i]! % 16 === 0 && zones.data[i]! >> 4 < 8)) invalid++;
+    expect(invalid).toBe(0);
   });
 
   it('le premier perso tout fait redonne exactement les images du joueur', () => {
