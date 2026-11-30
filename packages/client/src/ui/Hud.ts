@@ -4,6 +4,7 @@ import * as Phaser from 'phaser';
 import { TICK_MS } from '@sokoban/core';
 import type { GameState, LevelDef } from '@sokoban/core';
 import { themeFor } from '../themes';
+import { NO_INSETS, type Insets } from '../touchControls';
 
 const FONT = 'Segoe UI, Arial, sans-serif';
 const TEXT = '#ffffff';
@@ -60,15 +61,16 @@ export class Hud {
     this.setScore(0);
   }
 
-  layout(viewW: number): void {
+  /** `insets` : encoches (écran tactile) ; la barre descend sous celle du haut, le texte évite les côtés. */
+  layout(viewW: number, insets: Insets = NO_INSETS): void {
     const h = hudHeight(viewW);
     const small = viewW < 600;
     const pad = small ? 12 : 22;
-    const mid = h / 2;
-    this.bar.setSize(viewW, h);
-    this.world.setFontSize(small ? 13 : 16).setPosition(pad, small ? mid - 9 : mid - 10);
-    this.levelName.setFontSize(small ? 15 : 20).setPosition(pad, small ? mid + 10 : mid + 12);
-    this.clock.setFontSize(small ? 22 : 28).setPosition(viewW - pad, mid);
+    const mid = insets.top + h / 2;
+    this.bar.setSize(viewW, insets.top + h);
+    this.world.setFontSize(small ? 13 : 16).setPosition(pad + insets.left, small ? mid - 9 : mid - 10);
+    this.levelName.setFontSize(small ? 15 : 20).setPosition(pad + insets.left, small ? mid + 10 : mid + 12);
+    this.clock.setFontSize(small ? 22 : 28).setPosition(viewW - pad - insets.right, mid);
     this.score.setFontSize(small ? 13 : 16).setY(mid);
     this.scoreGap = small ? 14 : 24;
     this.placeScore();

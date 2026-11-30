@@ -377,6 +377,15 @@ export class BoardView {
     return this.current;
   }
 
+  /**
+   * Centre de la case où le joueur est affiché (glisse comprise, sans rebond ni tremblement), en
+   * pixels : ce que la caméra suit. null : pas de tel joueur.
+   */
+  focusPoint(player: number): { x: number; y: number } | null {
+    const m = this.players[player];
+    return m ? { x: this.px(m.lastX + 0.5), y: this.py(m.lastY + 0.5) } : null;
+  }
+
   /** Repositionne tout pour une nouvelle taille de case (sans recréer les objets). */
   layout(l: BoardLayout): void {
     this.current = l;

@@ -38,5 +38,8 @@ window.addEventListener('keydown', (e) => {
   game.scale.toggleFullscreen();
 });
 
+// Safari (iOS) ignore user-scalable=no : on bloque aussi le zoom par pincement de la page.
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+
 // En développement seulement : accès depuis la console du navigateur.
 if (import.meta.env.DEV) (window as unknown as { game: Phaser.Game }).game = game;

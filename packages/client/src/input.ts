@@ -9,7 +9,7 @@ import type { Dir, OrthoDir, PowerId } from '@sokoban/core';
 import { mergePads, noButtons, pressedNow, readPad, stickToDir, type PadButtons, type PadLike } from './gamepad';
 import { powerForKey } from './powerUi';
 import { combineDirs } from './render/motion';
-import { arrowDir, type Rect, type TouchMode } from './touchControls';
+import { arrowDir, IDLE_ALPHA, type Rect, type TouchMode } from './touchControls';
 import { FONT } from './ui/Dialog';
 import { drawArrowPad } from './ui/padGraphics';
 
@@ -227,6 +227,7 @@ export class InputController {
       s.knob = this.scene.add.circle(0, 0, 10, 0xffffff, 0.4).setStrokeStyle(2, 0xffffff, 0.7).setDepth(101);
     }
     this.stick = s;
+    this.setStickAlpha(IDLE_ALPHA);
     this.placeStick(s.cx, s.cy, s.side);
     this.setPadVisible(s.visible);
   }
@@ -268,7 +269,15 @@ export class InputController {
     const reach = (s.side / 2) * JOYSTICK_GRAB;
     if (s.mode === 'arrows' ? Math.max(Math.abs(dx), Math.abs(dy)) > reach : Math.hypot(dx, dy) > reach) return;
     s.pointerId = pointer.id;
+    this.setStickAlpha(1);
     this.moveStick(pointer);
+  }
+
+  /** Commande posée sur le plateau : légère au repos, pleine pendant l'appui. */
+  private setStickAlpha(alpha: number): void {
+    const s = this.stick;
+    if (!s) return;
+    for (const o of [s.base, s.knob, s.arrows]) o?.setAlpha(alpha);
   }
 
   private onPointerMove(pointer: Phaser.Input.Pointer): void {
@@ -305,6 +314,7 @@ export class InputController {
   private releaseStick(): void {
     const s = this.stick!;
     s.pointerId = null;
+    this.setStickAlpha(IDLE_ALPHA);
     const had = s.dir;
     s.dir = null;
     s.knob?.setPosition(s.cx, s.cy);

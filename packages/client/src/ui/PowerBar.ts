@@ -8,7 +8,7 @@ import * as Phaser from 'phaser';
 import type { PowerId } from '@sokoban/core';
 import type { GameAction } from '../input';
 import { POWER_KEYS, type PowerSlot } from '../powerUi';
-import { CONTROL_GAP, type Rect } from '../touchControls';
+import { CONTROL_GAP, IDLE_ALPHA, type Rect } from '../touchControls';
 import { ICONS_KEY } from '../render/icons';
 import { ensureIconTexture } from '../render/iconTexture';
 import { FONT } from './Dialog';
@@ -132,11 +132,17 @@ export class PowerBar {
       const parts: Phaser.GameObjects.GameObject[] = [bg, icon, badge, count];
       if (key) parts.push(key);
       const container = this.scene.add.container(0, 0, parts).setDepth(DEPTH).setVisible(this.visible);
+      // Écran tactile : posés sur le plateau, légers au repos, pleins sous le doigt.
+      const idle = this.touch ? IDLE_ALPHA : 1;
+      container.setAlpha(idle);
       bg.setInteractive({ useHandCursor: true });
       bg.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => {
         e.stopPropagation();
+        container.setAlpha(1);
         this.onAction(action);
       });
+      bg.on('pointerup', () => container.setAlpha(idle));
+      bg.on('pointerout', () => container.setAlpha(idle));
       const b: Button = { action, container, bg, icon, badge, count, key, value: -1, enabled: true };
       return b;
     });

@@ -1,19 +1,19 @@
 // Écran « Commandes tactiles » : choix joystick / flèches, taille des commandes, et placement à la
-// main (on fait glisser la croix, les pouvoirs, le retour arrière et la pause). Le cadre pointillé
-// montre où ira le plateau. Ouvert depuis le menu (Réglages) ou depuis la pause du jeu.
+// main (on fait glisser la croix, les pouvoirs, le retour arrière, la pause et « Vue »). En jeu, le
+// plateau occupe tout l'écran sous la barre du haut et les commandes sont posées dessus.
+// Ouvert depuis le menu (Réglages) ou depuis la pause du jeu.
 // Les réglages sont gardés tout de suite dans le navigateur (touchControls.saveControls).
 
 import * as Phaser from 'phaser';
 import type { PowerId } from '@sokoban/core';
-import { computeBoardLayout } from '../layout';
 import { ICONS_KEY } from '../render/icons';
 import { ensureIconTexture } from '../render/iconTexture';
 import {
-  boardArea,
   clampCenter,
   clampScale,
   CONTROL_GAP,
   controlSizes,
+  freeArea,
   freeCenter,
   loadControls,
   MAX_SCALE,
@@ -33,7 +33,8 @@ import {
 } from '../touchControls';
 import { ACCENT, createButton, FONT } from './Dialog';
 import { hudHeight } from './Hud';
-import { drawArrowPad, drawJoystick } from './padGraphics';
+import { drawArrowPad, drawJoystick, drawLoupe } from './padGraphics';
+import { readInsets } from '../safeArea';
 
 const DEPTH = 300;
 const SAMPLE_POWERS: PowerId[] = ['aimant', 'double', 'teleport'];
@@ -42,12 +43,10 @@ const LABELS: Record<ControlId, string> = {
   powers: 'Pouvoirs',
   undo: 'Retour',
   pause: 'Pause',
+  view: 'Vue',
 };
 
 export interface ControlsEditorOptions {
-  /** Taille du niveau pour l'aperçu du plateau (par défaut 9 × 9). */
-  cols?: number;
-  rows?: number;
   /** Appelé après « Terminé » (ou Échap) ; l'éditeur est déjà détruit. */
   onClose: () => void;
 }
@@ -70,7 +69,8 @@ export class ControlsEditor {
 
   private view(): ControlsView {
     const { width, height } = this.scene.scale;
-    return { viewW: width, viewH: height, top: hudHeight(width), powers: SAMPLE_POWERS.length, undo: true };
+    const insets = readInsets();
+    return { viewW: width, viewH: height, top: hudHeight(width) + insets.top, powers: SAMPLE_POWERS.length, undo: true, view: true, insets };
   }
 
   private save(next: ControlSettings): void {
@@ -97,26 +97,9 @@ export class ControlsEditor {
         .setOrigin(0.5),
     );
 
-    // Aperçu du plateau : là où il ira avec ces commandes.
+    // Réglages dans la place laissée libre par les commandes (là où la caméra garde le perso).
     const placed = placeControls(this.settings, view);
-    const cols = this.options.cols ?? 9;
-    const rows = this.options.rows ?? 9;
-    const area = boardArea(Object.values(placed), W, H, top, cols, rows);
-    const lay = computeBoardLayout(area.w, area.y + area.h, cols, rows, area.y);
-    const bx = lay.x + area.x - lay.framePad;
-    const by = lay.y - lay.framePad;
-    const bw = cols * lay.tile + 2 * lay.framePad;
-    const bh = rows * lay.tile + 2 * lay.framePad;
-    const board = scene.add.graphics();
-    board.fillStyle(0xffffff, 0.05).fillRect(bx, by, bw, bh);
-    dashedRect(board, bx, by, bw, bh, 0xffffff, 0.45);
-    items.push(board);
-    items.push(
-      scene.add
-        .text(bx + bw / 2, by + 8, 'Plateau', { fontFamily: FONT, fontSize: '14px', color: '#9fb3c8' })
-        .setOrigin(0.5, 0),
-    );
-
+    const area = freeArea(Object.values(placed), { x: 0, y: top, w: W, h: H - top });
     items.push(...this.buildPanel(area));
 
     for (const id of Object.keys(placed) as ControlId[]) {
@@ -231,6 +214,10 @@ export class ControlsEditor {
       if (this.settings.mode === 'arrows') drawArrowPad(g, r.w, null);
       else drawJoystick(g, r.w);
       parts.push(g);
+    } else if (id === 'view') {
+      const g = scene.add.graphics();
+      drawLoupe(g, r.w, true);
+      parts.push(scene.add.circle(0, 0, r.w / 2, 0x06101c, 0.78).setStrokeStyle(2, 0xffffff, 0.6), g);
     } else if (id === 'pause') {
       parts.push(
         scene.add.rectangle(0, 0, r.w, r.h, 0x1d3a5c, 0.95).setStrokeStyle(2, 0xffffff, 0.55),
@@ -292,18 +279,3 @@ export class ControlsEditor {
   }
 }
 
-/** Contour en pointillés. */
-function dashedRect(g: Phaser.GameObjects.Graphics, x: number, y: number, w: number, h: number, color: number, alpha: number): void {
-  const dash = 8;
-  g.fillStyle(color, alpha);
-  for (let i = 0; i < w; i += dash * 2) {
-    const len = Math.min(dash, w - i);
-    g.fillRect(x + i, y, len, 2);
-    g.fillRect(x + i, y + h - 2, len, 2);
-  }
-  for (let j = 0; j < h; j += dash * 2) {
-    const len = Math.min(dash, h - j);
-    g.fillRect(x, y + j, 2, len);
-    g.fillRect(x + w - 2, y + j, 2, len);
-  }
-}

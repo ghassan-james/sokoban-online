@@ -23,7 +23,30 @@ import { InputController, type GameAction, type PadButton } from '../input';
 import { POWER_KEYS, POWER_NAMES, powerSlots, powersToAnnounce } from '../powerUi';
 import { ICONS_KEY } from '../render/icons';
 import { computeBoardLayout } from '../layout';
-import { boardArea, controlSizes, loadControls, placeControls, type ControlSettings } from '../touchControls';
+import {
+  controlSizes,
+  freeArea,
+  IDLE_ALPHA,
+  loadControls,
+  NO_INSETS,
+  placeControls,
+  type ControlSettings,
+  type Rect,
+} from '../touchControls';
+import {
+  boardRect,
+  centerOn,
+  deadZone,
+  easeScroll,
+  followTarget,
+  scrollBounds,
+  touchBoardView,
+  type Scroll,
+  type ScrollBounds,
+} from '../camera';
+import { readInsets } from '../safeArea';
+import { installScreenSpace } from '../render/screenSpace';
+import { drawLoupe } from '../ui/padGraphics';
 import { getLevel, getLevelSet, hasLevel } from '../levels';
 import { CONNECTION_LOST } from '../net';
 import { loadAvatar } from '../avatar/storage';
@@ -59,6 +82,19 @@ const DEATH_SCREEN_DELAY_MS = 750;
 const DEATH_RESTART_MS = 2600;
 /** Durée du message « Nouveau pouvoir ». */
 const UNLOCK_MS = 4500;
+
+/** Vue entière choisie avec le bouton « Vue » : gardée d'un niveau à l'autre jusqu'au rechargement. */
+let preferWholeView = false;
+
+/** Caméra de l'écran tactile : où elle peut aller, où elle vise, où elle est. */
+interface TouchCamera {
+  zoomed: boolean;
+  bounds: ScrollBounds;
+  /** Zone morte, en coordonnées écran. */
+  zone: Rect;
+  target: Scroll;
+  cur: Scroll;
+}
 
 export class GameScene extends Phaser.Scene {
   private levelId = '';
@@ -100,6 +136,11 @@ export class GameScene extends Phaser.Scene {
   /** Réglages des commandes tactiles (joystick ou flèches, taille, positions). */
   private controlSettings!: ControlSettings;
   private editor: ControlsEditor | null = null;
+  /** Écran tactile : caméra qui suit le joueur local (null au clavier et à la souris). */
+  private camera: TouchCamera | null = null;
+  /** Bouton « Vue » (loupe), seulement si le niveau entier aurait de petites cases. */
+  private viewButton: Phaser.GameObjects.Container | null = null;
+  private stopScreenSpace: (() => void) | null = null;
 
   constructor() {
     super('game');
@@ -125,6 +166,8 @@ export class GameScene extends Phaser.Scene {
     this.unlockBanner = null;
     this.controlSettings = loadControls();
     this.editor = null;
+    this.camera = null;
+    this.viewButton = null;
     const online = data.online;
     if (online) {
       const { link, level } = online;
@@ -151,6 +194,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   create(): void {
+    // Écran tactile : la caméra défile sur le plateau, l'interface reste fixe (avant tout objet).
+    if (this.sys.game.device.input.touch) this.stopScreenSpace = installScreenSpace(this);
     // Fond du monde du niveau ; il devient aussi celui des menus.
     this.background = new Backdrop(this, this.session.level.world);
     if (!this.spectator) {
@@ -316,6 +361,30 @@ export class GameScene extends Phaser.Scene {
     if (this.dialogKind !== 'pause' && !(this.dialogKind === 'editor' && !this.online)) this.session.update(delta, now);
     if (this.session instanceof RemoteSession) this.board.setExternalPositions(this.session.othersView(now));
     this.board.update(now);
+    this.followPlayer(delta);
+  }
+
+  /**
+   * Écran tactile : la caméra suit la position affichée du joueur local (glisse comprise), avec
+   * une zone morte et une glisse douce, bornée aux bords du niveau. Défilement en pixels entiers :
+   * le décor (une texture) ne tremble pas. Rien n'est touché si le défilement ne change pas.
+   */
+  private followPlayer(deltaMs: number): void {
+    const cam = this.camera;
+    if (!cam || this.spectator) return;
+    const focus = this.board.focusPoint(this.session.localPlayer);
+    if (!focus) return;
+    cam.target = followTarget(cam.target, focus, cam.zone, cam.bounds);
+    cam.cur = easeScroll(cam.cur, cam.target, deltaMs);
+    this.applyScroll();
+  }
+
+  private applyScroll(): void {
+    const cam = this.camera;
+    const main = this.cameras.main;
+    const x = cam ? Math.round(cam.cur.x) : 0;
+    const y = cam ? Math.round(cam.cur.y) : 0;
+    if (main.scrollX !== x || main.scrollY !== y) main.setScroll(x, y);
   }
 
   private handleChange(state: GameState, events: GameEvent[], at?: number): void {
@@ -530,11 +599,15 @@ export class GameScene extends Phaser.Scene {
 
     this.background.layout();
 
-    const hudH = hudHeight(width);
+    const touch = this.controls?.touch ?? false;
+    // Encoches : seulement sur écran tactile (au clavier et à la souris, rien ne change).
+    const insets = touch ? readInsets() : NO_INSETS;
+    const hudH = hudHeight(width) + insets.top;
     const { level } = this.session;
     const barH = this.powerBar?.topReserve ?? 0;
-    let area = { x: 0, y: hudH + barH, w: width, h: height - hudH - barH };
-    const touch = this.controls?.touch ?? false;
+    // Écran tactile : le plateau prend toute la place sous la barre du haut, commandes par-dessus.
+    const area = { x: 0, y: hudH + barH, w: width, h: height - hudH - barH };
+    const canZoom = touch && touchBoardView(area, level.width, level.height, width, height, false).canZoom;
     const placed = touch
       ? placeControls(this.controlSettings, {
           viewW: width,
@@ -542,13 +615,32 @@ export class GameScene extends Phaser.Scene {
           top: hudH,
           powers: this.spectator ? 0 : powerSlots(this.session.state, this.session.localPlayer).length,
           undo: this.reservesUndo(),
+          view: canZoom && !this.spectator,
+          insets,
         })
       : null;
-    // Sur écran tactile, le plateau évite les commandes, où que le joueur les ait mises.
-    if (placed) area = boardArea(Object.values(placed), width, height, hudH, level.width, level.height);
-    const lay = computeBoardLayout(area.w, area.y + area.h, level.width, level.height, area.y);
-    this.board.layout({ ...lay, x: lay.x + area.x });
-    this.hud.layout(width);
+    if (placed) {
+      // Un spectateur ne suit personne : il voit tout le niveau.
+      const view = touchBoardView(area, level.width, level.height, width, height, preferWholeView || this.spectator);
+      this.board.layout(view);
+      const safe = { x: insets.left, y: hudH, w: width - insets.left - insets.right, h: height - hudH - insets.bottom };
+      const zone = deadZone(freeArea(Object.values(placed), safe), view.tile, view.zoomed);
+      const bounds = scrollBounds(boardRect(view, level.width, level.height), area);
+      // Nouvelle mise en page (rotation, « Vue ») : la caméra se pose tout de suite sur le perso.
+      const focus = this.spectator ? null : this.board.focusPoint(this.session.localPlayer);
+      const start = !focus
+        ? centerOn({ x: 0, y: 0 }, { x: 0, y: 0, w: 0, h: 0 }, bounds)
+        : view.zoomed
+          ? centerOn(focus, zone, bounds)
+          : followTarget({ x: 0, y: 0 }, focus, zone, bounds);
+      this.camera = { zoomed: view.zoomed, bounds, zone, target: start, cur: start };
+    } else {
+      const lay = computeBoardLayout(area.w, area.y + area.h, level.width, level.height, area.y);
+      this.board.layout({ ...lay, x: lay.x + area.x });
+      this.camera = null;
+    }
+    this.applyScroll();
+    this.hud.layout(width, insets);
     if (placed?.pad) this.controls?.layout(placed.pad);
     this.powerBar?.layout(
       width,
@@ -570,6 +662,31 @@ export class GameScene extends Phaser.Scene {
     })
       .setDepth(60)
       .setVisible(this.dialogKind !== 'editor');
+    if (placed) lightOnTouch(this.pauseButton);
+
+    this.viewButton?.destroy();
+    this.viewButton = placed?.view ? this.createViewButton(placed.view) : null;
+  }
+
+  /** Bouton « Vue » : loupe « − » en vue proche (montre tout le niveau), « + » sinon. */
+  private createViewButton(r: Rect): Phaser.GameObjects.Container {
+    const d = Math.min(r.w, r.h);
+    const bg = this.add.circle(0, 0, d / 2, 0x06101c, 0.78).setStrokeStyle(2, 0xffffff, 0.6);
+    const loupe = this.add.graphics();
+    drawLoupe(loupe, d, !preferWholeView);
+    const button = this.add
+      .container(r.x + r.w / 2, r.y + r.h / 2, [bg, loupe])
+      .setDepth(60)
+      .setVisible(this.dialogKind !== 'editor');
+    bg.setInteractive({ useHandCursor: true });
+    bg.on('pointerdown', (_p: Phaser.Input.Pointer, _x: number, _y: number, e: Phaser.Types.Input.EventData) => {
+      e.stopPropagation();
+      if (this.dialogKind !== null) return;
+      preferWholeView = !preferWholeView;
+      this.relayout();
+    });
+    lightOnTouch(button, bg);
+    return button;
   }
 
   /** Solo tactile : place du retour arrière gardée si le niveau en a (le plateau ne saute pas au premier ramassé). */
@@ -587,10 +704,8 @@ export class GameScene extends Phaser.Scene {
     this.controls?.setPadVisible(false);
     this.powerBar?.setVisible(false);
     this.pauseButton?.setVisible(false);
-    const { level } = this.session;
+    this.viewButton?.setVisible(false);
     this.editor = new ControlsEditor(this, {
-      cols: level.width,
-      rows: level.height,
       onClose: () => {
         this.editor = null;
         this.dialogKind = null;
@@ -772,8 +887,26 @@ export class GameScene extends Phaser.Scene {
     this.closeDialog();
     this.controls?.destroy();
     this.controls = null;
+    this.viewButton?.destroy();
+    this.viewButton = null;
+    this.camera = null;
+    this.cameras.main.setScroll(0, 0);
+    this.stopScreenSpace?.();
+    this.stopScreenSpace = null;
     this.hud.destroy();
     this.board.destroy();
     this.session.dispose();
   }
+}
+
+/**
+ * Bouton posé sur le plateau (écran tactile) : léger au repos, plein sous le doigt.
+ * `hit` : l'objet interactif (par défaut, le fond du bouton créé par createButton).
+ */
+function lightOnTouch(button: Phaser.GameObjects.Container, hit?: Phaser.GameObjects.GameObject): void {
+  const target = hit ?? button.list[0];
+  button.setAlpha(IDLE_ALPHA);
+  target?.on('pointerdown', () => button.setAlpha(1));
+  target?.on('pointerup', () => button.setAlpha(IDLE_ALPHA));
+  target?.on('pointerout', () => button.setAlpha(IDLE_ALPHA));
 }

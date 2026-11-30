@@ -1,13 +1,13 @@
 // Commandes tactiles réglables (sans Phaser) : joystick ou flèches, taille, positions choisies
-// par le joueur (en proportion de l'écran, séparées en portrait et en paysage), et place
-// laissée au plateau autour des commandes.
+// par le joueur (en proportion de l'écran, séparées en portrait et en paysage), et zone de
+// l'écran laissée libre par les commandes (le perso y reste visible, voir camera.ts).
 
 import type { Dir } from '@sokoban/core';
-import { computeBoardLayout } from './layout';
 
 export type TouchMode = 'joystick' | 'arrows';
-export type ControlId = 'pad' | 'powers' | 'undo' | 'pause';
-export const CONTROL_IDS: readonly ControlId[] = ['pad', 'powers', 'undo', 'pause'];
+/** 'view' : bouton « Vue » (loupe) qui alterne entre vue proche et niveau entier. */
+export type ControlId = 'pad' | 'powers' | 'undo' | 'pause' | 'view';
+export const CONTROL_IDS: readonly ControlId[] = ['pad', 'powers', 'undo', 'pause', 'view'];
 export type Orientation = 'portrait' | 'landscape';
 
 /** Centre d'une commande, en proportion de l'écran (0 à 1). */
@@ -32,10 +32,15 @@ export const SCALE_STEP = 0.05;
 const MARGIN = 12;
 /** Marge minimale quand le joueur déplace une commande. */
 const EDGE = 4;
+/**
+ * Opacité des commandes posées sur le plateau quand on ne les touche pas (1 pendant l'appui) :
+ * le plateau se voit dessous, les flèches et icônes restent lisibles.
+ */
+export const IDLE_ALPHA = 0.65;
 /** Écart entre deux boutons. */
 export const CONTROL_GAP = 10;
-/** Espace laissé entre le plateau et une commande. */
-const BOARD_GAP = 4;
+/** Espace laissé entre la zone libre et une commande. */
+const FREE_GAP = 4;
 
 export interface Rect {
   x: number;
@@ -43,6 +48,16 @@ export interface Rect {
   w: number;
   h: number;
 }
+
+/** Marges des encoches et coins arrondis de l'écran (safe-area-inset), en pixels. */
+export interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 
 export function defaultControls(): ControlSettings {
   return { mode: 'joystick', scale: 1, portrait: {}, landscape: {} };
@@ -138,28 +153,40 @@ export interface ControlsView {
   powers: number;
   /** Bouton du retour arrière présent. */
   undo: boolean;
+  /** Bouton « Vue » présent (le niveau ne tient pas en entier avec de bonnes cases). */
+  view?: boolean;
+  /** Encoches : les commandes restent dans la partie sûre de l'écran (`top` inclut déjà celle du haut). */
+  insets?: Insets;
 }
 
 /** Largeur et hauteur d'une commande (les pouvoirs : rangée en portrait, colonne en paysage). */
 export function controlBox(id: ControlId, sizes: ControlSizes, powers: number, orientation: Orientation): { w: number; h: number } {
   if (id === 'pad') return { w: sizes.pad, h: sizes.pad };
   if (id === 'pause') return { w: sizes.pause, h: sizes.pause };
-  if (id === 'undo') return { w: sizes.button, h: sizes.button };
+  if (id === 'undo' || id === 'view') return { w: sizes.button, h: sizes.button };
   const n = Math.max(1, powers);
   const long = n * sizes.button + (n - 1) * CONTROL_GAP;
   return orientation === 'portrait' ? { w: long, h: sizes.button } : { w: sizes.button, h: long };
 }
 
-/** Centres par défaut (pixels) : croix en bas à droite, pause en bas à gauche, boutons à côté. */
+/**
+ * Centres par défaut (pixels) : croix en bas à droite, pause en bas à gauche, boutons à côté,
+ * « Vue » en haut à droite. Calculés dans la partie sûre de l'écran (hors encoches).
+ */
 export function defaultCenters(view: ControlsView, sizes: ControlSizes): Record<ControlId, { x: number; y: number }> {
-  const { viewW: W, viewH: H } = view;
-  const o = orientationOf(W, H);
+  const ins = view.insets ?? NO_INSETS;
+  const o = orientationOf(view.viewW, view.viewH);
+  // Partie sûre : largeur et bas de l'écran sans les encoches ; at() remet le décalage de gauche.
+  const W = view.viewW - ins.left - ins.right;
+  const H = view.viewH - ins.bottom;
+  const at = (c: { x: number; y: number }): { x: number; y: number } => ({ x: c.x + ins.left, y: c.y });
   const { pad: S, button: b, pause: p } = sizes;
   const g = CONTROL_GAP;
   const M = MARGIN;
   const powers = controlBox('powers', sizes, view.powers, o);
   const pad = { x: W - M - S / 2, y: H - M - S / 2 };
   const pause = { x: M + p / 2, y: H - M - p / 2 };
+  const zoom = { x: W - M - b / 2, y: view.top + M + b / 2 };
   if (o === 'portrait') {
     const padLeft = W - M - S;
     // Rangée des pouvoirs en haut de la bande des commandes, à gauche de la croix (au-dessus si trop large).
@@ -171,22 +198,28 @@ export function defaultCenters(view: ControlsView, sizes: ControlSizes): Record<
       M + p + g + b + g <= padLeft
         ? { x: M + p + g + b / 2, y: H - M - b / 2 }
         : { x: M + b / 2, y: H - M - p - g - b / 2 };
-    return { pad, pause, powers: row, undo };
+    return { pad: at(pad), pause: at(pause), powers: at(row), undo: at(undo), view: at(zoom) };
   }
   // Paysage : colonne des pouvoirs à gauche de la croix, retour arrière au-dessus.
   const x = W - M - S - g - b / 2;
   const column = { x, y: H - M - powers.h / 2 };
   // Écart plus grand : place pour le nom des commandes dans l’écran de placement.
   const undo = { x, y: view.powers > 0 ? H - M - powers.h - 2.5 * g - b / 2 : H - M - b / 2 };
-  return { pad, pause, powers: column, undo };
+  return { pad: at(pad), pause: at(pause), powers: at(column), undo: at(undo), view: at(zoom) };
 }
 
-/** Centre ramené pour que la commande reste entière à l'écran, sous la barre du haut. */
-export function clampCenter(x: number, y: number, box: { w: number; h: number }, view: Pick<ControlsView, 'viewW' | 'viewH' | 'top'>): { x: number; y: number } {
-  const minX = EDGE + box.w / 2;
-  const maxX = view.viewW - EDGE - box.w / 2;
+/** Centre ramené pour que la commande reste entière à l'écran, sous la barre du haut et hors des encoches. */
+export function clampCenter(
+  x: number,
+  y: number,
+  box: { w: number; h: number },
+  view: Pick<ControlsView, 'viewW' | 'viewH' | 'top' | 'insets'>,
+): { x: number; y: number } {
+  const ins = view.insets ?? NO_INSETS;
+  const minX = ins.left + EDGE + box.w / 2;
+  const maxX = view.viewW - ins.right - EDGE - box.w / 2;
   const minY = view.top + EDGE + box.h / 2;
-  const maxY = view.viewH - EDGE - box.h / 2;
+  const maxY = view.viewH - ins.bottom - EDGE - box.h / 2;
   return {
     x: minX > maxX ? view.viewW / 2 : clamp(x, minX, maxX),
     y: minY > maxY ? (view.top + view.viewH) / 2 : clamp(y, minY, maxY),
@@ -209,7 +242,7 @@ export function placeControls(settings: ControlSettings, view: ControlsView): Pl
   const defaults = defaultCenters(view, sizes);
   const out = {} as PlacedControls;
   for (const id of CONTROL_IDS) {
-    if ((id === 'powers' && view.powers <= 0) || (id === 'undo' && !view.undo)) {
+    if ((id === 'powers' && view.powers <= 0) || (id === 'undo' && !view.undo) || (id === 'view' && !view.view)) {
       out[id] = null;
       continue;
     }
@@ -233,35 +266,34 @@ export function resetControls(settings: ControlSettings): ControlSettings {
 }
 
 /**
- * Zone du plateau : la plus grande case possible sans recouvrir les commandes. Chaque commande
- * est laissée d'un côté du plateau (au-dessus, en dessous, à gauche ou à droite) ; on essaie
- * toutes les combinaisons et on garde celle qui donne les plus grandes cases.
+ * Plus grand rectangle de `area` qui ne touche aucune commande : chaque commande est laissée
+ * d'un côté (au-dessus, en dessous, à gauche ou à droite) ; on essaie toutes les combinaisons
+ * et on garde la plus grande surface. La caméra y garde le perso (voir camera.ts).
  */
-export function boardArea(rects: readonly (Rect | null)[], viewW: number, viewH: number, top: number, cols: number, rows: number): Rect {
-  const list = rects.filter((r): r is Rect => !!r);
-  let best: Rect = { x: 0, y: top, w: viewW, h: Math.max(0, viewH - top) };
+export function freeArea(rects: readonly (Rect | null)[], area: Rect): Rect {
+  const list = rects.filter((r): r is Rect => !!r && rectsOverlap(r, area));
+  let best: Rect = { ...area };
   let bestScore = -1;
   const combos = 4 ** list.length;
   for (let k = 0; k < combos; k++) {
-    let x0 = 0;
-    let x1 = viewW;
-    let y0 = top;
-    let y1 = viewH;
+    let x0 = area.x;
+    let x1 = area.x + area.w;
+    let y0 = area.y;
+    let y1 = area.y + area.h;
     let code = k;
     for (const r of list) {
       const side = code % 4;
       code = Math.floor(code / 4);
-      if (side === 0) y1 = Math.min(y1, r.y - BOARD_GAP); // plateau au-dessus
-      else if (side === 1) y0 = Math.max(y0, r.y + r.h + BOARD_GAP); // en dessous
-      else if (side === 2) x1 = Math.min(x1, r.x - BOARD_GAP); // à gauche
-      else x0 = Math.max(x0, r.x + r.w + BOARD_GAP); // à droite
+      if (side === 0) y1 = Math.min(y1, r.y - FREE_GAP); // zone au-dessus
+      else if (side === 1) y0 = Math.max(y0, r.y + r.h + FREE_GAP); // en dessous
+      else if (side === 2) x1 = Math.min(x1, r.x - FREE_GAP); // à gauche
+      else x0 = Math.max(x0, r.x + r.w + FREE_GAP); // à droite
     }
     const w = x1 - x0;
     const h = y1 - y0;
     if (w <= 0 || h <= 0) continue;
-    const tile = computeBoardLayout(w, h, cols, rows, 0).tile;
-    // Le mode compact descend jusqu'à 12 px : on départage par la surface.
-    const score = tile * 1e7 + w * h;
+    // Surface, en pénalisant les bandes très minces (le perso doit pouvoir y bouger).
+    const score = w * h * Math.min(1, Math.min(w, h) / 120);
     if (score > bestScore) {
       bestScore = score;
       best = { x: x0, y: y0, w, h };
@@ -302,7 +334,7 @@ export function freeCenter(
   y: number,
   box: { w: number; h: number },
   others: readonly Rect[],
-  view: Pick<ControlsView, 'viewW' | 'viewH' | 'top'>,
+  view: Pick<ControlsView, 'viewW' | 'viewH' | 'top' | 'insets'>,
 ): { x: number; y: number } | null {
   const fits = (c: { x: number; y: number }): boolean => {
     const r = { x: c.x - box.w / 2, y: c.y - box.h / 2, w: box.w, h: box.h };

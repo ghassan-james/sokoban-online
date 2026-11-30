@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   arrowDir,
-  boardArea,
+  freeArea,
   clampCenter,
   clampScale,
   CONTROLS_KEY,
@@ -161,34 +161,73 @@ describe('placement des commandes', () => {
   });
 });
 
-describe('boardArea (place du plateau)', () => {
-  it('sans commande : tout l’écran sous la barre', () => {
-    expect(boardArea([], 800, 600, 64, 10, 8)).toEqual({ x: 0, y: 64, w: 800, h: 536 });
+describe('bouton « Vue » et encoches', () => {
+  it('« Vue » : seulement si demandé, en haut à droite sous la barre, sans chevaucher les autres', () => {
+    const base = { viewW: 375, viewH: 812, top: 52, powers: 3, undo: true };
+    expect(placeControls(defaultControls(), base).view).toBeNull();
+    for (const [W, H] of [
+      [375, 812],
+      [812, 375],
+    ] as const) {
+      const placed = placeControls(defaultControls(), { ...base, viewW: W, viewH: H, view: true });
+      const v = placed.view!;
+      expect(v.x + v.w).toBeGreaterThan(W - 80);
+      expect(v.y).toBeGreaterThanOrEqual(52);
+      expect(v.y).toBeLessThan(52 + 40);
+      const rects = Object.values(placed).filter((r): r is Rect => !!r);
+      expect(rects).toHaveLength(5);
+      for (const r of rects) if (r !== v) expect(overlaps(r, v)).toBe(false);
+    }
   });
 
-  it('portrait par défaut : le plateau s’arrête au-dessus des commandes', () => {
-    const view = { viewW: 375, viewH: 812, top: 52, powers: 3, undo: true };
+  it('encoches : commandes par défaut et déplacées gardées dans la partie sûre', () => {
+    const insets = { top: 0, right: 47, bottom: 21, left: 47 };
+    const view = { viewW: 812, viewH: 375, top: 52, powers: 3, undo: true, view: true, insets };
     const placed = placeControls(defaultControls(), view);
-    const area = boardArea(Object.values(placed), 375, 812, 52, 8, 8);
-    for (const r of Object.values(placed)) if (r) expect(overlaps(area, r)).toBe(false);
-    expect(area.w).toBe(375);
-    expect(area.y + area.h).toBeLessThanOrEqual(placed.pad!.y);
+    for (const r of Object.values(placed)) {
+      if (!r) continue;
+      expect(r.x).toBeGreaterThanOrEqual(47);
+      expect(r.x + r.w).toBeLessThanOrEqual(812 - 47);
+      expect(r.y + r.h).toBeLessThanOrEqual(375 - 21);
+    }
+    const corner = moveControl(defaultControls(), 'landscape', 'pause', { x: 0, y: 1 });
+    const pause = placeControls(corner, view).pause!;
+    expect(pause.x).toBeGreaterThanOrEqual(47);
+    expect(pause.y + pause.h).toBeLessThanOrEqual(375 - 21);
+  });
+});
+
+describe('freeArea (zone libre où la caméra garde le perso)', () => {
+  const area = { x: 0, y: 52, w: 375, h: 760 };
+
+  it('sans commande : toute la zone', () => {
+    expect(freeArea([], area)).toEqual(area);
   });
 
-  it('paysage par défaut : le plateau est à gauche de la croix', () => {
+  it('portrait par défaut : la zone s’arrête au-dessus des commandes du bas, sous « Vue »', () => {
+    const view = { viewW: 375, viewH: 812, top: 52, powers: 3, undo: true, view: true };
+    const placed = placeControls(defaultControls(), view);
+    const free = freeArea(Object.values(placed), area);
+    for (const r of Object.values(placed)) if (r) expect(overlaps(free, r)).toBe(false);
+    expect(free.h).toBeGreaterThan(400);
+    expect(free.y + free.h).toBeLessThanOrEqual(placed.powers!.y);
+  });
+
+  it('paysage par défaut : la zone est à gauche de la croix', () => {
     const view = { viewW: 812, viewH: 375, top: 52, powers: 3, undo: true };
     const placed = placeControls(defaultControls(), view);
-    const area = boardArea(Object.values(placed), 812, 375, 52, 10, 7);
-    for (const r of Object.values(placed)) if (r) expect(overlaps(area, r)).toBe(false);
-    expect(area.x + area.w).toBeLessThanOrEqual(placed.powers!.x);
+    const free = freeArea(Object.values(placed), { x: 0, y: 52, w: 812, h: 323 });
+    for (const r of Object.values(placed)) if (r) expect(overlaps(free, r)).toBe(false);
+    expect(free.x + free.w).toBeLessThanOrEqual(placed.powers!.x);
+    expect(free.w).toBeGreaterThan(400);
   });
 
-  it('commande déplacée en haut à gauche : le plateau l’évite aussi', () => {
+  it('commande déplacée en haut à gauche : la zone l’évite aussi', () => {
     const settings = moveControl(defaultControls(), 'landscape', 'pad', { x: 0, y: 0 });
     const placed = placeControls(settings, { viewW: 812, viewH: 375, top: 52, powers: 0, undo: false });
-    const area = boardArea(Object.values(placed), 812, 375, 52, 10, 7);
-    expect(overlaps(area, placed.pad!)).toBe(false);
-    expect(area.x).toBeGreaterThanOrEqual(placed.pad!.x + placed.pad!.w);
+    const free = freeArea(Object.values(placed), { x: 0, y: 52, w: 812, h: 323 });
+    expect(overlaps(free, placed.pad!)).toBe(false);
+    expect(free.x).toBeGreaterThanOrEqual(placed.pad!.x + placed.pad!.w);
   });
 });
 

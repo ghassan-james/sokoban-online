@@ -64,3 +64,23 @@ export function drawJoystick(g: Phaser.GameObjects.Graphics, side: number): void
   g.lineStyle(2, 0xffffff, 0.7);
   g.strokeCircle(0, 0, side / 6 - 2);
 }
+
+/**
+ * Loupe du bouton « Vue » (diamètre `d`, centrée sur l'origine). `zoomOut` : signe « − » (la vue
+ * est proche, le bouton montre tout le niveau) ; sinon « + » (retour à la vue proche).
+ */
+export function drawLoupe(g: Phaser.GameObjects.Graphics, d: number, zoomOut: boolean): void {
+  g.clear();
+  const r = d * 0.2;
+  const cx = -d * 0.06;
+  const cy = -d * 0.06;
+  const w = Math.max(2, d * 0.06);
+  g.lineStyle(w * 1.6, 0xffffff, 0.95);
+  const k = Math.SQRT1_2;
+  g.lineBetween(cx + r * k, cy + r * k, cx + r * k + d * 0.17, cy + r * k + d * 0.17);
+  g.lineStyle(w, 0xffffff, 0.95);
+  g.strokeCircle(cx, cy, r);
+  const s = r * 0.55;
+  g.lineBetween(cx - s, cy, cx + s, cy);
+  if (!zoomOut) g.lineBetween(cx, cy - s, cx, cy + s);
+}
