@@ -9,7 +9,13 @@ export function isDiagonal(d: Dir): d is DiagDir {
   return d === 'upLeft' || d === 'upRight' || d === 'downLeft' || d === 'downRight';
 }
 
-export type Terrain = 'floor' | 'wall' | 'goal';
+/**
+ * Nature d'une case. `trap` et `spikes` suivent le rythme du niveau (`LevelDef.rhythm`) ;
+ * `door` est ouverte tant qu'assez de `button` sont pressés (`LevelDef.buttonsNeeded`).
+ * Pendant la partie, une case peut changer (lave ou trappe bouchée par une caisse) :
+ * voir `GameState.cells` et `cellAt`.
+ */
+export type Terrain = 'floor' | 'wall' | 'goal' | 'lava' | 'trap' | 'spikes' | 'button' | 'door';
 export type WorldId = 'classique' | 'prairie' | 'canyon' | 'volcan' | 'glace' | 'ciel' | 'espace';
 
 /** Ordre des mondes du jeu. */
@@ -29,6 +35,25 @@ export type PowerId = 'aimant' | 'double' | 'teleport';
 /** Les pouvoirs, dans l'ordre de leur déblocage. */
 export const POWER_IDS: readonly PowerId[] = ['aimant', 'double', 'teleport'];
 
+/** Couleurs des caisses et objectifs colorés. */
+export type BoxColor = 'rouge' | 'vert' | 'bleu' | 'jaune';
+export const BOX_COLORS: readonly BoxColor[] = ['rouge', 'vert', 'bleu', 'jaune'];
+
+/** Objets ramassables : sablier (+temps), charge de pouvoir, cœur (coop), retour arrière (solo). */
+export type ItemKind = 'sablier' | 'charge' | 'coeur' | 'retour';
+
+/**
+ * Rythme des trappes et piques, en ticks : `off` ticks calmes (fermées, rentrées), puis `on` ticks
+ * dangereux (ouvertes, sorties), et ainsi de suite. Le niveau commence au début d'une phase calme.
+ */
+export interface Rhythm {
+  on: number;
+  off: number;
+}
+
+/** Rythme par défaut : 2 s calmes, 2 s dangereuses. */
+export const DEFAULT_RHYTHM: Rhythm = { on: 40, off: 40 };
+
 export interface Vec {
   x: number;
   y: number;
@@ -36,6 +61,14 @@ export interface Vec {
 
 export interface BoxDef extends Vec {
   weight: 1 | 2 | 3 | 4;
+  /** Caisse de couleur : ne compte que sur un objectif de la même couleur (absent = caisse ordinaire). */
+  color?: BoxColor;
+}
+
+export interface ItemDef extends Vec {
+  kind: ItemKind;
+  /** Pouvoir rechargé (objet `charge` seulement). */
+  power?: PowerId;
 }
 
 export interface LevelDef {
@@ -52,6 +85,17 @@ export interface LevelDef {
   starts: Vec[];
   /** Charges données par l'en-tête `powers:` (les pouvoirs absents gardent la valeur par défaut du monde). */
   powers?: Partial<Record<PowerId, number>>;
+  /** Couleur des objectifs colorés, par index de case (un objectif absent de la table est ordinaire). */
+  goalColors: Record<number, BoxColor>;
+  /** Objets posés dans le niveau ; un objet peut être caché sous une caisse (même case). */
+  items: ItemDef[];
+  /** Rythme des trappes et piques (en-tête `rhythm:`, sinon `DEFAULT_RHYTHM`). */
+  rhythm: Rhythm;
+  /**
+   * Boutons à presser en même temps pour ouvrir les portes, pour 1, 2, 3 et 4 joueurs
+   * (en-tête `buttons:`, sinon tous les boutons du niveau).
+   */
+  buttonsNeeded: readonly [number, number, number, number];
 }
 
 /** Durée d'un tick de simulation (20 ticks/s). */
@@ -64,6 +108,8 @@ export const DIAGONAL_TICKS = 4;
 export const PUSH_TICKS = 4;
 /** Ticks d'attente après s'être tourné vers une caisse ou un coéquipier (sans bouger). */
 export const TURN_TICKS = 3;
+/** Temps ajouté par un sablier (30 s). */
+export const HOURGLASS_TICKS = 30_000 / TICK_MS;
 
 /** Nature du dernier déplacement réussi d'un joueur. */
 export type MoveKind = 'walk' | 'diagonal' | 'push';
@@ -74,6 +120,12 @@ export interface BoxState {
   x: number;
   y: number;
   weight: 1 | 2 | 3 | 4;
+  color?: BoxColor;
+}
+
+export interface ItemState extends ItemDef {
+  /** Index dans level.items. Un objet ramassé disparaît de `GameState.items`. */
+  id: number;
 }
 
 export interface PlayerState {
@@ -88,6 +140,10 @@ export interface PlayerState {
   lastMove: MoveKind | null;
   /** Charges restantes de chaque pouvoir pour ce niveau (0 si le pouvoir n'est pas débloqué). */
   charges: Record<PowerId, number>;
+  /** Cœurs portés (coop) : chacun ramène automatiquement un fantôme à côté du porteur. */
+  hearts: number;
+  /** Retours arrière disponibles (solo ; voir `applyUndo`). */
+  undos: number;
 }
 
 export type GameStatus = 'playing' | 'won' | 'lost';
@@ -98,9 +154,22 @@ export interface GameState {
   ticksLeft: number | null;
   status: GameStatus;
   playerCount: 1 | 2 | 3 | 4;
+  /** Caisses restantes (une caisse tombée dans la lave ou une trappe disparaît ; garder `id`). */
   boxes: BoxState[];
   players: PlayerState[];
+  /** Objets pas encore ramassés. */
+  items: ItemState[];
+  /** Cases dont le terrain a changé depuis le début du niveau (index de case → nouveau terrain). */
+  cells: Record<number, Terrain>;
+  /** Pouvoirs débloqués dans cette partie (une charge ramassée n'a d'effet que pour eux). */
+  powers: PowerId[];
 }
+
+/** Cause d'une mort. */
+export type DeathCause = 'lava' | 'trap' | 'spikes';
+
+/** Raison d'une défaite : temps écoulé, mort en solo, ou plus assez de joueurs vivants en coop. */
+export type LostReason = 'time' | 'death' | 'notEnoughPlayers';
 
 export type GameEvent =
   | { type: 'moved'; player: number }
@@ -110,5 +179,13 @@ export type GameEvent =
   | { type: 'pushedPlayer'; player: number; target: number }
   | { type: 'powerUsed'; player: number; power: PowerId }
   | { type: 'boxOnGoal'; box: number }
+  /** Caisse disparue (lave ou trappe ouverte) en (x, y) ; la case est devenue du sol. */
+  | { type: 'boxSunk'; box: number; x: number; y: number; cause: 'lava' | 'trap' }
+  | { type: 'died'; player: number; cause: DeathCause }
+  | { type: 'itemTaken'; player: number; item: number; kind: ItemKind }
+  /** Fantôme `player` ramené à la vie par le cœur de `by`. */
+  | { type: 'revived'; player: number; by: number }
+  /** Les portes viennent de s'ouvrir ou de se fermer. */
+  | { type: 'doors'; open: boolean }
   | { type: 'won' }
-  | { type: 'lost'; reason: 'time' };
+  | { type: 'lost'; reason: LostReason };

@@ -175,7 +175,8 @@ export class GameScene extends Phaser.Scene {
     this.hud.update(this.session.serverState);
     for (const e of events) {
       if (e.type === 'won') this.onWon();
-      else if (e.type === 'lost') this.onLost();
+      // « Pas assez de joueurs » : le serveur annonce le redémarrage (message notEnoughPlayers).
+      else if (e.type === 'lost' && e.reason !== 'notEnoughPlayers') this.onLost();
     }
   }
 

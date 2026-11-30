@@ -1,6 +1,17 @@
 export * from './types';
 export { parseLevel, terrainAt } from './level';
-export { createState, step, effectiveWeight, canStillWin, isBoxOnGoal } from './rules';
+export { createState, step, effectiveWeight, canStillWin } from './rules';
+export {
+  allGoalsCovered,
+  buttonsNeeded,
+  cellAt,
+  doorsOpen,
+  hazardAt,
+  isBoxOnGoal,
+  pressedButtons,
+  rhythmActive,
+} from './terrain';
+export { applyUndo } from './mechanics';
 export * from './protocol';
 export { nextLevelId, unlockedAfterWin } from './progression';
 export * from './avatar';

@@ -303,8 +303,8 @@ export class BoardView {
         }
       }
     }
-    state.boxes.forEach((b, i) => {
-      const m = this.boxes[i]!;
+    state.boxes.forEach((b) => {
+      const m = this.boxes[b.id]!; // par id : une caisse engloutie quitte state.boxes
       const onGoal = isBoxOnGoal(this.level, b);
       m.img.setTexture(onGoal ? SPRITES.boxOnTarget : SPRITES.box);
       const { cellX, cellY } = m.track;
@@ -315,7 +315,7 @@ export class BoardView {
       }
       if (cellX === b.x && cellY === b.y) return;
       const duration = moveDurationMs('push');
-      const delayMs = remoteBoxes.has(i) ? this.remoteDelayMs : 0;
+      const delayMs = remoteBoxes.has(b.id) ? this.remoteDelayMs : 0;
       m.track.moveTo(b.x, b.y, duration, now, { delayMs });
       // Effets au départ de la glisse (synchronisés avec l'affichage, prédiction comprise).
       const dx = Math.sign(b.x - cellX);

@@ -49,8 +49,8 @@ describe('createState', () => {
     expect(s.playerCount).toBe(2);
     expect(s.boxes).toEqual([{ id: 0, x: 3, y: 1, weight: 1 }]);
     expect(s.players).toEqual([
-      { id: 0, x: 1, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null, charges: NO_CHARGES },
-      { id: 1, x: 2, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null, charges: NO_CHARGES },
+      { id: 0, x: 1, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null, charges: NO_CHARGES, hearts: 0, undos: 0 },
+      { id: 1, x: 2, y: 1, alive: true, facing: 'down', cooldown: 0, lastMove: null, charges: NO_CHARGES, hearts: 0, undos: 0 },
     ]);
   });
 

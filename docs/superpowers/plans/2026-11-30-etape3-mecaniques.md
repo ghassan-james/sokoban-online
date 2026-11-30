@@ -35,9 +35,9 @@
 - [x] Événements `powerUsed { player, power }`. Tests pour chaque pouvoir, chaque échec, les charges et un conflit en coop.
 
 ### Task 2 : Moteur — objets, mort, fantômes, obstacles du Canyon et du Volcan
-- [ ] Symboles et en-tête documentés dans `levels/README.md`. Objets : sablier, charge, cœur, retour arrière ; un objet peut être caché sous une caisse.
-- [ ] Mort : `alive = false` → fantôme (ne bloque rien) ; en solo, la partie est perdue (`lost`, raison `death`) ; en coop, la règle « pas assez de joueurs » de 6.7 → statut `lost` avec raison `notEnoughPlayers`. Cœur : ramène un fantôme à côté du porteur.
-- [ ] Interrupteurs et portes (nombre requis selon le nombre de joueurs), trappes et piques rythmées, lave, caisses de couleur. Tests.
+- [x] Symboles et en-tête documentés dans `levels/README.md`. Objets : sablier, charge, cœur, retour arrière ; un objet peut être caché sous une caisse.
+- [x] Mort : `alive = false` → fantôme (ne bloque rien) ; en solo, la partie est perdue (`lost`, raison `death`) ; en coop, la règle « pas assez de joueurs » de 6.7 → statut `lost` avec raison `notEnoughPlayers`. Cœur : ramène un fantôme à côté du porteur.
+- [x] Interrupteurs et portes (nombre requis selon le nombre de joueurs), trappes et piques rythmées, lave, caisses de couleur. Tests.
 
 ### Task 3 : Moteur — obstacles de la Glace, du Ciel et de l'Espace
 - [ ] Sol de glace (glisse jusqu'à un obstacle), sol fissuré (trou après un passage), tapis roulants (une case par tick d'entraînement), tourelles. Tests.

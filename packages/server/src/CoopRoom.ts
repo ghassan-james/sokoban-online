@@ -8,7 +8,6 @@
 import { ErrorCode, Room, ServerError, type Client } from '@colyseus/core';
 import {
   AVATAR_PRESETS,
-  canStillWin,
   COOP_DEFAULT_TIME_LIMIT_SEC,
   COOP_TIME_CHOICES_SEC,
   createState,
@@ -346,7 +345,17 @@ export class CoopRoom extends Room {
     const msg: StateMessage = { state, events, acks: [...game.acks] };
     this.broadcast('state', msg);
 
-    if (state.status !== 'playing') {
+    // Le moteur déclare « pas assez de joueurs » par une défaite dédiée : on recommence le niveau.
+    const notEnough = events.some((e) => e.type === 'lost' && e.reason === 'notEnoughPlayers');
+    if (notEnough) {
+      this.phase = 'restarting';
+      this.setTimestep();
+      this.broadcast('notEnoughPlayers', {});
+      this.restartTimer = setTimeout(() => {
+        this.restartTimer = null;
+        this.guarded('restart', () => this.restart());
+      }, CoopRoom.restartDelayMs);
+    } else if (state.status !== 'playing') {
       const next = progressAfterGame(
         { levelId: this.levelId, unlockedMain: this.unlockedMain },
         state.status,
@@ -356,14 +365,6 @@ export class CoopRoom extends Room {
       this.levelId = next.levelId;
       this.unlockedMain = next.unlockedMain;
       this.backToLobby();
-    } else if (!canStillWin(game.level, state)) {
-      this.phase = 'restarting';
-      this.setTimestep();
-      this.broadcast('notEnoughPlayers', {});
-      this.restartTimer = setTimeout(() => {
-        this.restartTimer = null;
-        this.guarded('restart', () => this.restart());
-      }, CoopRoom.restartDelayMs);
     }
   }
 

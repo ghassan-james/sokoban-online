@@ -225,7 +225,9 @@ describe('pouvoirs : règles communes', () => {
     const dead = { ...s, players: s.players.map((p) => ({ ...p, alive: false })) };
     const r = step(l, dead, [null], ['aimant']);
     expect(pos(r.state, 0)).toEqual({ x: 2, y: 1 });
-    expect(r.events).toEqual([]);
+    // En solo, un joueur mort fait perdre la partie : aucun autre événement.
+    expect(r.events).toEqual([{ type: 'lost', reason: 'death' }]);
+    expect(r.state.players[0]!.charges.aimant).toBe(1);
   });
 
   it("ne modifie pas l'état reçu", () => {

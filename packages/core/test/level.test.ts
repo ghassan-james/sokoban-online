@@ -68,7 +68,7 @@ describe('parseLevel', () => {
     expect(() => parseLevel('t', hdr + '#####\n#@?$.#\n#####')).toThrow();
     expect(() => parseLevel('t', 'name: T\nworld: mars\n---\n#####\n#@$.#\n#####')).toThrow();
     expect(() => parseLevel('t', hdr + '######\n#@3$.#\n######')).toThrow();
-    expect(() => parseLevel('t', hdr + '#####\n#@$$.#\n#####')).toThrow();
+    expect(() => parseLevel('t', hdr + '######\n#@$..#\n######')).toThrow(); // moins de caisses que d'objectifs
     expect(() => parseLevel('t', 'name: T\nworld: classique\nfoo: x\n---\n#####\n#@$.#\n#####')).toThrow();
     expect(() => parseLevel('t', 'name: T\nworld: classique\n#@$.')).toThrow();
   });

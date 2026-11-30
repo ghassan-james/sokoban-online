@@ -2,8 +2,10 @@
 // Aucune dépendance (pas de DOM, pas de Node, pas de hasard) : le client solo,
 // le serveur multijoueur et le futur solveur exécutent exactement ce code.
 
-import { terrainAt } from './level';
+import { afterMoves } from './mechanics';
+import type { TickWork } from './mechanics';
 import { levelCharges } from './powers';
+import { allGoalsCovered, buttonsNeeded, cellAt, doorsOpen, hasDoors, isBoxOnGoal, rhythmActive } from './terrain';
 import { DIAGONAL_TICKS, isDiagonal, PUSH_TICKS, TICK_MS, TURN_TICKS, WALK_TICKS } from './types';
 import type {
   BoxState,
@@ -52,7 +54,17 @@ export function createState(
     ticksLeft: timeLimitSec === null ? null : (timeLimitSec * 1000) / TICK_MS,
     status: 'playing',
     playerCount,
-    boxes: level.boxes.map((b, id) => ({ id, x: b.x, y: b.y, weight: b.weight })),
+    boxes: level.boxes.map((b, id) => ({
+      id,
+      x: b.x,
+      y: b.y,
+      weight: b.weight,
+      ...(b.color ? { color: b.color } : {}),
+    })),
+    // Le retour arrière n'existe qu'en solo : ses objets n'apparaissent pas en coop.
+    items: level.items.flatMap((it, id) => (playerCount > 1 && it.kind === 'retour' ? [] : [{ ...it, id }])),
+    cells: {},
+    powers: [...powers],
     players: level.starts.slice(0, playerCount).map((p, id) => ({
       id,
       x: p.x,
@@ -62,6 +74,8 @@ export function createState(
       cooldown: 0,
       lastMove: null,
       charges: { ...charges },
+      hearts: 0,
+      undos: 0,
     })),
   };
 }
@@ -71,16 +85,19 @@ export function effectiveWeight(box: BoxState, playerCount: number): number {
   return box.weight > playerCount ? 1 : box.weight;
 }
 
-export function isBoxOnGoal(level: LevelDef, box: BoxState): boolean {
-  return terrainAt(level, box.x, box.y) === 'goal';
-}
-
-/** Faux s'il ne reste pas assez de joueurs vivants pour pousser une caisse hors objectif. */
+/**
+ * Faux s'il ne reste pas assez de joueurs vivants pour finir (règle 6.7) : il faut au moins
+ * un vivant, autant que le plus grand poids actif des caisses lourdes hors objectif, et autant
+ * que les boutons que les caisses restantes ne peuvent pas tenir à elles seules.
+ */
 export function canStillWin(level: LevelDef, state: GameState): boolean {
   const alive = state.players.filter((p) => p.alive).length;
-  let needed = 0;
+  let needed = 1;
   for (const b of state.boxes) {
     if (!isBoxOnGoal(level, b)) needed = Math.max(needed, effectiveWeight(b, state.playerCount));
+  }
+  if (hasDoors(level)) {
+    needed = Math.max(needed, buttonsNeeded(level, state.playerCount) - state.boxes.length);
   }
   return alive >= needed;
 }
@@ -126,6 +143,17 @@ export function step(
   // Copie profonde : l'état reçu n'est jamais modifié.
   const players: PlayerState[] = state.players.map((p) => ({ ...p }));
   const boxes: BoxState[] = state.boxes.map((b) => ({ ...b }));
+  // Les caisses sont repérées par leur id (une caisse engloutie quitte le tableau).
+  const boxById = new Map<number, BoxState>(boxes.map((b) => [b.id, b]));
+
+  // Terrain au début du tick : portes et rythme sont lus sur cet instantané.
+  const doorsAreOpen = doorsOpen(level, state);
+  const hazardsUp = rhythmActive(level.rhythm, state.tick);
+  /** Case où un objet de ce genre ne peut pas entrer, quoi qu'il y ait dessus. */
+  const blocked = (kind: 'player' | 'box', x: number, y: number): boolean => {
+    const t = cellAt(level, state, x, y);
+    return t === 'wall' || (t === 'door' && !doorsAreOpen) || (kind === 'box' && t === 'spikes' && hazardsUp);
+  };
 
   // --- 1. Avance du temps de recharge -------------------------------------
   for (const p of players) p.cooldown = Math.max(0, p.cooldown - 1);
@@ -170,9 +198,12 @@ export function step(
     if (d) p.facing = d;
   }
 
-  /** Case libre pour recevoir un objet poussé : ni mur, ni caisse, ni joueur. */
-  const isFree = (x: number, y: number): boolean =>
-    terrainAt(level, x, y) !== 'wall' && !boxAt.has(cellKey(x, y)) && !playerAt.has(cellKey(x, y));
+  /**
+   * Case libre pour recevoir un objet de ce genre : pas bloquée (mur, porte fermée, piques
+   * sorties pour une caisse), ni caisse, ni joueur. Lave et trappes restent accessibles.
+   */
+  const isFree = (kind: 'player' | 'box', x: number, y: number): boolean =>
+    !blocked(kind, x, y) && !boxAt.has(cellKey(x, y)) && !playerAt.has(cellKey(x, y));
 
   /** Acteur allant dans la direction d sur la case (x, y), ou undefined. */
   const actorOn = (x: number, y: number, d: Dir): number | undefined => {
@@ -222,14 +253,14 @@ export function step(
     if (isDiagonal(chain.dir)) {
       // Diagonale : la case visée et ses deux voisines orthogonales (pas de coin coupé)
       // doivent être libres dans l'instantané du début du tick. Jamais de poussée.
-      chain.ok = isFree(tx, ty) && isFree(tx, head.y) && isFree(head.x, ty);
-    } else if (terrainAt(level, tx, ty) === 'wall') {
+      chain.ok = isFree('player', tx, ty) && isFree('player', tx, head.y) && isFree('player', head.x, ty);
+    } else if (blocked('player', tx, ty)) {
       chain.ok = false;
     } else if (boxId !== undefined) {
       // Caisse : assez de pousseurs alignés, et place libre derrière.
-      const box = boxes[boxId]!;
+      const box = boxById.get(boxId)!;
       chain.ok =
-        chain.members.length >= effectiveWeight(box, state.playerCount) && isFree(tx + dx, ty + dy);
+        chain.members.length >= effectiveWeight(box, state.playerCount) && isFree('box', tx + dx, ty + dy);
       if (chain.ok) chain.pushed = { kind: 'box', id: boxId };
     } else if (playerId !== undefined) {
       // Coéquipier : poussable seulement s'il ne bouge pas lui-même et ne se tourne pas.
@@ -237,7 +268,7 @@ export function step(
         actorDir[playerId] === null &&
         actorPower[playerId] === null &&
         !turned.has(playerId) &&
-        isFree(tx + dx, ty + dy);
+        isFree('player', tx + dx, ty + dy);
       if (chain.ok) chain.pushed = { kind: 'player', id: playerId };
     } else {
       chain.ok = true; // case vide
@@ -257,7 +288,7 @@ export function step(
   // --- 4 bis. Pouvoirs : un joueur seul, dans la direction où il regarde ---
   // Toutes les cases d'arrivée sont vérifiées sur l'instantané du début du tick ;
   // les conflits avec les autres chaînes sont ensuite traités comme pour les pas.
-  const isHeavy = (boxId: number): boolean => effectiveWeight(boxes[boxId]!, state.playerCount) > 1;
+  const isHeavy = (boxId: number): boolean => effectiveWeight(boxById.get(boxId)!, state.playerCount) > 1;
   for (const p of players) {
     const power = actorPower[p.id];
     if (!power) continue;
@@ -270,27 +301,31 @@ export function step(
     if (power === 'aimant') {
       // Caisse devant, case libre derrière : le joueur recule, la caisse prend sa place.
       // Une caisse lourde active (poids effectif > 1) ne se tire pas.
-      if (box1 === undefined || isHeavy(box1) || !isFree(p.x - dx, p.y - dy)) continue;
+      if (box1 === undefined || isHeavy(box1) || !isFree('player', p.x - dx, p.y - dy)) continue;
+      if (blocked('box', p.x, p.y)) continue;
       chain.moves.push({ kind: 'player', id: p.id, toX: p.x - dx, toY: p.y - dy });
       chain.moves.push({ kind: 'box', id: box1, toX: p.x, toY: p.y });
     } else if (power === 'double') {
       // Deux caisses alignées (lourdes ou non) et une case libre après : tout avance d'une case.
       const box2 = boxAt.get(cellKey(p.x + 2 * dx, p.y + 2 * dy));
-      if (box1 === undefined || box2 === undefined || !isFree(p.x + 3 * dx, p.y + 3 * dy)) continue;
+      if (box1 === undefined || box2 === undefined || !isFree('box', p.x + 3 * dx, p.y + 3 * dy)) continue;
+      if (blocked('player', p.x + dx, p.y + dy) || blocked('box', p.x + 2 * dx, p.y + 2 * dy)) continue;
       chain.moves.push({ kind: 'player', id: p.id, toX: p.x + dx, toY: p.y + dy });
       chain.moves.push({ kind: 'box', id: box1, toX: p.x + 2 * dx, toY: p.y + 2 * dy });
       chain.moves.push({ kind: 'box', id: box2, toX: p.x + 3 * dx, toY: p.y + 3 * dy });
     } else {
-      // Téléporteur : première caisse en ligne droite ; les murs arrêtent la vue, pas les joueurs.
+      // Téléporteur : première caisse en ligne droite ; murs et portes fermées arrêtent la vue,
+      // pas les joueurs.
       let x = p.x + dx;
       let y = p.y + dy;
-      while (terrainAt(level, x, y) !== 'wall' && !boxAt.has(cellKey(x, y))) {
+      while (!blocked('player', x, y) && !boxAt.has(cellKey(x, y))) {
         x += dx;
         y += dy;
       }
       const target = boxAt.get(cellKey(x, y));
       // Une caisse lourde active arrête la vue mais ne s'échange pas.
       if (target === undefined || isHeavy(target)) continue;
+      if (blocked('player', x, y) || blocked('box', p.x, p.y)) continue;
       chain.moves.push({ kind: 'player', id: p.id, toX: x, toY: y });
       chain.moves.push({ kind: 'box', id: target, toX: p.x, toY: p.y });
     }
@@ -354,7 +389,7 @@ export function step(
         p.cooldown = COOLDOWN[kind];
         p.lastMove = kind;
       } else {
-        const b = boxes[m.id]!;
+        const b = boxById.get(m.id)!;
         b.x = m.toX;
         b.y = m.toY;
         movedBoxes.add(m.id);
@@ -391,22 +426,52 @@ export function step(
     if (movedBoxes.has(b.id) && isBoxOnGoal(level, b)) events.push({ type: 'boxOnGoal', box: b.id });
   }
 
-  // --- 7. Victoire (prioritaire) ou fin du temps ---------------------------
-  let ticksLeft = state.ticksLeft;
+  // --- 7. Terrain, morts, objets, résurrections (voir mechanics.ts) --------
+  const work: TickWork = {
+    level,
+    playerCount: state.playerCount,
+    tick: state.tick + 1,
+    players,
+    boxes,
+    items: state.items.map((it) => ({ ...it })),
+    cells: { ...state.cells },
+    ticksLeft: state.ticksLeft,
+    powers: state.powers,
+    events,
+  };
+  afterMoves(work);
+  const next: GameState = {
+    ...state,
+    tick: work.tick,
+    ticksLeft: work.ticksLeft,
+    boxes: work.boxes,
+    players: work.players,
+    items: work.items,
+    cells: work.cells,
+  };
+  if (hasDoors(level)) {
+    const open = doorsOpen(level, next);
+    if (open !== doorsAreOpen) events.push({ type: 'doors', open });
+  }
+
+  // --- 8. Victoire (prioritaire), mort en solo, pas assez de joueurs, temps --
   let status: GameStatus = 'playing';
-  if (boxes.every((b) => isBoxOnGoal(level, b))) {
+  if (allGoalsCovered(level, next.boxes)) {
     status = 'won';
     events.push({ type: 'won' });
+  } else if (state.playerCount === 1 && !next.players[0]!.alive) {
+    status = 'lost';
+    events.push({ type: 'lost', reason: 'death' });
+  } else if (state.playerCount > 1 && !canStillWin(level, next)) {
+    status = 'lost';
+    events.push({ type: 'lost', reason: 'notEnoughPlayers' });
   } else {
-    if (ticksLeft !== null) ticksLeft -= 1;
-    if (ticksLeft !== null && ticksLeft <= 0) {
+    if (next.ticksLeft !== null) next.ticksLeft -= 1;
+    if (next.ticksLeft !== null && next.ticksLeft <= 0) {
       status = 'lost';
       events.push({ type: 'lost', reason: 'time' });
     }
   }
 
-  return {
-    state: { ...state, tick: state.tick + 1, ticksLeft, status, boxes, players },
-    events,
-  };
+  return { state: { ...next, status }, events };
 }
