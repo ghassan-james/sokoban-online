@@ -35,6 +35,7 @@ import { hash2 } from './decor/autotile';
 import { BOX_COLOR_HEX, ICONS_KEY, type IconName } from './icons';
 import { ensureIconTexture } from './iconTexture';
 import {
+  attachedBoxAt,
   BOX_BOUNCE_MS,
   boxBounce,
   forcedMoveMs,
@@ -45,6 +46,7 @@ import {
   Track,
   turnPivot,
   TURN_PIVOT_MS,
+  type PushAttach,
 } from './motion';
 import { animatedCells, cellsKey, conveyorFrame, forcedMovers, itemHidden, overlayAt } from './terrainLook';
 import { playerPose, type AvatarPose } from '../avatar/frames';
@@ -119,6 +121,8 @@ const TELEPORT_MS = 260;
 const LAVA_STEP_MS = 260;
 /** Taille d'un objet ramassable, en cases. */
 const ITEM_SIZE = 0.55;
+/** Une caisse reste collée à son pousseur au plus ce temps après la fin prévue de sa glisse. */
+const PUSH_ATTACH_SLACK_MS = 1500;
 
 /** Couleur de l'effet de chaque pouvoir. */
 const POWER_COLOR: Record<PowerId, number> = { aimant: 0xff6b6b, double: 0xffd43b, teleport: 0xb197fc };
@@ -166,6 +170,11 @@ interface BoxSprite {
   /** Engloutie : début de l'enfoncement (ms) et cause. */
   sinkAt: number | null;
   sinkCause: 'lava' | 'trap' | 'hole' | null;
+  /**
+   * Poussée en cours : la caisse suit son pousseur affiché (pushedAlong) de `from` à sa case,
+   * jusqu'à l'arrivée ou `until` ; sa propre glisse ne sert qu'ensuite (ou sans pousseur).
+   */
+  push: (PushAttach & { player: number }) | null;
 }
 
 interface PlayerSprite {
@@ -304,7 +313,7 @@ export class BoardView {
         img.setTint(hexColor(BOX_COLOR_HEX[b.color].light));
         gem = add.image(0, 0, ICONS_KEY, `gem-${b.color}`).setOrigin(0.5);
       }
-      this.boxes.push({ img, gem, track: new Track(b.x, b.y), bounceAt: null, present: true, sinkAt: null, sinkCause: null });
+      this.boxes.push({ img, gem, track: new Track(b.x, b.y), bounceAt: null, present: true, sinkAt: null, sinkCause: null, push: null });
     }
     for (const p of state.players) {
       const img = add.image(0, 0, this.playerTexture(p.id, p.facing, 'stand')).setOrigin(0.5, 1);
@@ -493,6 +502,7 @@ export class BoardView {
       if (!animate) {
         m.track.place(b.x, b.y);
         m.bounceAt = null;
+        m.push = null;
         return;
       }
       if (cellX === b.x && cellY === b.y) return;
@@ -500,6 +510,19 @@ export class BoardView {
       const far = teleport && Math.max(Math.abs(b.x - cellX), Math.abs(b.y - cellY)) > 1;
       const duration = cause ? forcedMoveMs(cause) : far ? TELEPORT_MS : moveDurationMs('push');
       const delayMs = remoteBoxes.has(b.id) ? this.remoteDelayMs : cause ? 0 : powerBoxDelay;
+      const shown = this.boxPosition(m, now);
+      const pusher = cause || far ? -1 : this.pusherOf(state, cellX, cellY, b.x, b.y);
+      m.push =
+        pusher < 0
+          ? null
+          : {
+              player: pusher,
+              dx: b.x - cellX,
+              dy: b.y - cellY,
+              fromX: shown.x,
+              fromY: shown.y,
+              until: now + delayMs + duration + PUSH_ATTACH_SLACK_MS,
+            };
       m.track.moveTo(b.x, b.y, duration, now, { delayMs, far });
       // Effets au départ de la glisse (synchronisés avec l'affichage, prédiction comprise).
       const dx = Math.sign(b.x - cellX);
@@ -520,6 +543,7 @@ export class BoardView {
       if (animate && e) {
         const delayMs = remoteBoxes.has(id) ? this.remoteDelayMs : 0;
         const duration = forced.boxes.has(id) ? forcedMoveMs(forced.boxes.get(id)!) : moveDurationMs('push');
+        m.push = null;
         m.track.moveTo(e.x, e.y, duration, now, { delayMs });
         m.sinkAt = now + delayMs + duration * 0.6;
         m.sinkCause = e.cause;
@@ -616,6 +640,35 @@ export class BoardView {
     this.syncItems(state);
   }
 
+  /**
+   * Joueur qui vient de pousser la caisse de (fromX, fromY) à (toX, toY) : il occupe maintenant
+   * la case qu'elle a quittée et arrive de la case derrière. -1 : aucun (glace, pouvoir…).
+   */
+  private pusherOf(state: GameState, fromX: number, fromY: number, toX: number, toY: number): number {
+    const dx = toX - fromX;
+    const dy = toY - fromY;
+    if (Math.abs(dx) + Math.abs(dy) !== 1) return -1;
+    return state.players.findIndex((p, i) => {
+      const t = this.players[i]?.track;
+      return p.alive && p.x === fromX && p.y === fromY && !!t && t.cellX === fromX - dx && t.cellY === fromY - dy;
+    });
+  }
+
+  /** Position affichée d'une caisse (en cases) : collée à son pousseur pendant une poussée. */
+  private boxPosition(m: BoxSprite, now: number): { x: number; y: number } {
+    const own = m.track.position(now);
+    const a = m.push;
+    const pusher = a ? this.players[a.player] : undefined;
+    if (!a || !pusher) return own;
+    const p = attachedBoxAt(a, own, pusher.external ?? pusher.track.position(now), m.track.cellX, m.track.cellY, now);
+    if (p.done) {
+      m.push = null;
+      // Arrivée : la glisse propre de la caisse s'arrête là aussi (pas de retour en arrière).
+      if (p.x === m.track.cellX && p.y === m.track.cellY) m.track.place(p.x, p.y);
+    }
+    return p;
+  }
+
   /** Cases changées : le décor est redessiné avec celles du dernier état. */
   private redrawCells(): void {
     if (cellsKey(this.state.cells) === cellsKey(this.drawnCells)) return;
@@ -652,7 +705,7 @@ export class BoardView {
 
     for (const m of this.boxes) {
       m.track.update(now);
-      const p = m.track.position(now);
+      const p = this.boxPosition(m, now);
       const s = m.bounceAt === null ? 1 : boxBounce(now - m.bounceAt);
       if (m.bounceAt !== null && now - m.bounceAt >= BOX_BOUNCE_MS) m.bounceAt = null;
       let size = (tile - BOX_MARGIN) * s;

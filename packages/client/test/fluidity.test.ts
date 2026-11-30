@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { parseLevel } from '@sokoban/core';
 import type { Dir, GameState } from '@sokoban/core';
 import { LocalSession } from '../src/session/LocalSession';
-import { moveDurationMs, Track } from '../src/render/motion';
+import { attachedBoxAt, moveDurationMs, Track, type PushAttach } from '../src/render/motion';
 
 const CORRIDOR = parseLevel(
   'test/couloir',
@@ -28,13 +28,30 @@ function play(hz: number, script: { at: number; dir: Dir | null }[], endMs: numb
   const p0 = session.state.players[0]!;
   const player = new Track(p0.x, p0.y);
   const box = new Track(session.state.boxes[0]!.x, session.state.boxes[0]!.y);
+  let push: PushAttach | null = null;
+  // Comme BoardView : la caisse suit son pousseur tant que la poussée n'est pas finie.
+  const boxAt = (t: number): { x: number; y: number } => {
+    const own = box.position(t);
+    if (!push) return own;
+    const p = attachedBoxAt(push, own, player.position(t), box.cellX, box.cellY, t);
+    if (p.done) {
+      push = null;
+      if (p.x === box.cellX && p.y === box.cellY) box.place(p.x, p.y);
+    }
+    return p;
+  };
   let now = 0;
   session.onChange((st: GameState, _events, at) => {
     const t = at ?? now;
-    const p = st.players[0]!;
-    if (p.x !== player.cellX || p.y !== player.cellY) player.moveTo(p.x, p.y, moveDurationMs(p.lastMove ?? 'walk'), t);
     const b = st.boxes[0]!;
-    if (b.x !== box.cellX || b.y !== box.cellY) box.moveTo(b.x, b.y, moveDurationMs('push'), t);
+    const p = st.players[0]!;
+    if (b.x !== box.cellX || b.y !== box.cellY) {
+      const shown = boxAt(t);
+      const pushed = p.x === box.cellX && p.y === box.cellY;
+      push = pushed ? { dx: b.x - box.cellX, dy: b.y - box.cellY, fromX: shown.x, fromY: shown.y, until: t + 2000 } : null;
+      box.moveTo(b.x, b.y, moveDurationMs('push'), t);
+    }
+    if (p.x !== player.cellX || p.y !== player.cellY) player.moveTo(p.x, p.y, moveDurationMs(p.lastMove ?? 'walk'), t);
   });
   const frames: Frame[] = [];
   let seed = 7;
@@ -46,7 +63,7 @@ function play(hz: number, script: { at: number; dir: Dir | null }[], endMs: numb
     while (next < script.length && script[next]!.at <= now) session.setIntent(script[next++]!.dir);
     session.update(now - last, now);
     last = now;
-    frames.push({ t: now, x: player.position(now).x, boxX: box.position(now).x });
+    frames.push({ t: now, x: player.position(now).x, boxX: boxAt(now).x });
   }
   return frames;
 }
@@ -73,5 +90,25 @@ describe('fluidité de la marche', () => {
         for (const s of v) expect(Math.abs(s - target) / target).toBeLessThan(0.01);
       });
     }
+  }
+});
+
+describe('fluidité de la poussée', () => {
+  for (const hz of [30, 60, 144]) {
+    it(`${hz} Hz : marche puis poussée, la caisse ne part qu'au contact et ne passe jamais sous le perso`, () => {
+      // Le joueur marche 10 cases puis pousse la caisse (déjà tourné vers elle) jusqu'à l'objectif.
+      const frames = play(hz, [{ at: 10, dir: 'right' }], 3000, 3);
+      const start = CORRIDOR.boxes[0]!.x;
+      for (const f of frames) {
+        const gap = f.boxX - f.x;
+        expect(gap).toBeGreaterThanOrEqual(1 - 1e-9); // jamais sous le perso
+        if (f.boxX > start) expect(gap).toBeLessThanOrEqual(1 + 1e-9); // en mouvement : au contact
+      }
+      expect(frames[frames.length - 1]!.boxX).toBe(start + 2);
+      // Vitesse de poussée régulière, une fois lancée.
+      const pushStart = frames.find((f) => f.boxX > start)!.t;
+      const v = speeds(frames, pushStart + 250, pushStart + 380);
+      for (const s of v) expect(s).toBeGreaterThan(0);
+    });
   }
 });

@@ -169,6 +169,46 @@ export class Track {
   }
 }
 
+/**
+ * Caisse poussée, sur l'axe de la poussée : collée une case devant son pousseur affiché
+ * (`pusher + dir`), sans repartir en arrière de `from` ni dépasser `to`. Elle ne part donc qu'au
+ * contact, même si le pousseur arrive avec le léger retard de la marche continue, et ne passe
+ * jamais sous lui.
+ */
+export function pushedAlong(pusher: number, dir: number, from: number, to: number): number {
+  return Math.min(Math.max(from, to), Math.max(Math.min(from, to), pusher + dir));
+}
+
+/** Poussée suivie à l'affichage : direction, position affichée de la caisse au départ, échéance. */
+export interface PushAttach {
+  dx: number;
+  dy: number;
+  fromX: number;
+  fromY: number;
+  /** Au-delà (ms), la caisse reprend sa propre glisse (pousseur resté en arrière). */
+  until: number;
+}
+
+/**
+ * Position d'une caisse poussée vers sa case (toX, toY) : collée à son pousseur affiché sur l'axe
+ * de la poussée, sa propre glisse (`own`) sur l'autre. `done` : arrivée ou échéance passée, la
+ * caisse reprend sa propre glisse.
+ */
+export function attachedBoxAt(
+  a: PushAttach,
+  own: { x: number; y: number },
+  pusher: { x: number; y: number },
+  toX: number,
+  toY: number,
+  now: number,
+): { x: number; y: number; done: boolean } {
+  if (now > a.until) return { x: own.x, y: own.y, done: true };
+  const x = a.dx !== 0 ? pushedAlong(pusher.x, a.dx, a.fromX, toX) : own.x;
+  const y = a.dy !== 0 ? pushedAlong(pusher.y, a.dy, a.fromY, toY) : own.y;
+  const arrived = (a.dx !== 0 && x === toX) || (a.dy !== 0 && y === toY);
+  return arrived ? { x: toX, y: toY, done: true } : { x, y, done: false };
+}
+
 // --- Poses ------------------------------------------------------------------------
 
 /** Pas de rebond/balancement : `phase` dans [0, 1[ le long d'un pas. */

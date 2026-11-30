@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  attachedBoxAt,
   boxBounce,
   combineDirs,
   CORRECTION_MS,
@@ -7,6 +8,7 @@ import {
   glideAt,
   idlePose,
   moveDurationMs,
+  pushedAlong,
   shakeOffset,
   STEP_BACK_DEFER_MS,
   STOP_MS,
@@ -210,5 +212,22 @@ describe('déplacements forcés et sauts', () => {
     const short = new Track(0, 0);
     short.moveTo(4, 0, 300, 0);
     expect(short.position(CORRECTION_MS + STOP_MS).x).toBe(4); // recalage rapide par défaut
+  });
+});
+
+describe('caisse poussée collée au pousseur', () => {
+  it('pushedAlong : une case devant le pousseur, entre le départ et l’arrivée', () => {
+    expect(pushedAlong(3.8, 1, 5, 6)).toBe(5); // pas encore au contact : la caisse attend
+    expect(pushedAlong(4.4, 1, 5, 6)).toBeCloseTo(5.4);
+    expect(pushedAlong(5.5, 1, 5, 6)).toBe(6); // jamais au-delà de sa case
+    expect(pushedAlong(6.2, -1, 5, 4)).toBe(5); // vers la gauche
+    expect(pushedAlong(5.7, -1, 5, 4)).toBeCloseTo(4.7);
+  });
+
+  it('attachedBoxAt : l’autre axe suit la glisse propre ; fini à l’arrivée ou à l’échéance', () => {
+    const a = { dx: 1, dy: 0, fromX: 5, fromY: 2, until: 1000 };
+    expect(attachedBoxAt(a, { x: 5.3, y: 2 }, { x: 4.1, y: 2 }, 6, 2, 500)).toEqual({ x: 5.1, y: 2, done: false });
+    expect(attachedBoxAt(a, { x: 5.9, y: 2 }, { x: 5, y: 2 }, 6, 2, 500)).toEqual({ x: 6, y: 2, done: true });
+    expect(attachedBoxAt(a, { x: 5.9, y: 2 }, { x: 3, y: 2 }, 6, 2, 1001)).toEqual({ x: 5.9, y: 2, done: true });
   });
 });
