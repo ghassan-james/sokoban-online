@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { loadSave, markPowersSeen, recordWin, SAVE_KEY, writeSave } from '../src/save';
+import { loadSave, markPowersSeen, nextSoloTime, recordWin, SAVE_KEY, writeSave } from '../src/save';
 import type { SaveData } from '../src/save';
 
-const DEFAULTS: SaveData = { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 180, seenPowers: [], lastWorld: null };
+const DEFAULTS: SaveData = { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 300, seenPowers: [], lastWorld: null };
 
 function fakeStorage(initial?: string): Storage & { raw: Map<string, string> } {
   const raw = new Map<string, string>();
@@ -44,11 +44,37 @@ describe('save', () => {
     expect(loadSave(fakeStorage('42'))).toEqual(DEFAULTS);
   });
 
-  it('ramène timeLimitSec dans [30, 600]', () => {
-    const low = fakeStorage(JSON.stringify({ ...DEFAULTS, timeLimitSec: 10 }));
-    const high = fakeStorage(JSON.stringify({ ...DEFAULTS, timeLimitSec: 9999 }));
-    expect(loadSave(low).timeLimitSec).toBe(30);
-    expect(loadSave(high).timeLimitSec).toBe(600);
+  it('ancien chrono (curseur de 30 s à 10 min) : migré vers le choix le plus proche', () => {
+    const load = (t: unknown): number | null => loadSave(fakeStorage(JSON.stringify({ ...DEFAULTS, timeLimitSec: t }))).timeLimitSec;
+    expect(load(30)).toBe(180);
+    expect(load(180)).toBe(180);
+    expect(load(210)).toBe(180);
+    expect(load(240)).toBe(300); // à égale distance : le plus long
+    expect(load(330)).toBe(300);
+    expect(load(450)).toBe(600);
+    expect(load(600)).toBe(600);
+    expect(load(9999)).toBe(1200);
+    expect(load(1200)).toBe(1200);
+  });
+
+  it('temps solo : null = sans limite, absent ou illisible = 5 min', () => {
+    expect(loadSave(fakeStorage(JSON.stringify({ ...DEFAULTS, timeLimitSec: null }))).timeLimitSec).toBeNull();
+    expect(loadSave(fakeStorage(JSON.stringify({ unlockedMain: 2 }))).timeLimitSec).toBe(300);
+    expect(loadSave(fakeStorage(JSON.stringify({ ...DEFAULTS, timeLimitSec: 'x' }))).timeLimitSec).toBe(300);
+    const s = fakeStorage();
+    writeSave({ ...DEFAULTS, timeLimitSec: null }, s);
+    expect(loadSave(s).timeLimitSec).toBeNull();
+  });
+
+  it('nextSoloTime fait défiler les choix du coop, « Sans limite » compris', () => {
+    const seen: (number | null)[] = [];
+    let t: number | null = 180;
+    for (let i = 0; i < 6; i++) {
+      seen.push(t);
+      t = nextSoloTime(t);
+    }
+    expect(seen).toEqual([180, 300, 600, 1200, null, 180]);
+    expect(nextSoloTime(42)).toBe(180);
   });
 
   it('ignore les champs de mauvais type', () => {
@@ -58,7 +84,7 @@ describe('save', () => {
 
   it('writeSave puis loadSave font un aller-retour', () => {
     const s = fakeStorage();
-    const data: SaveData = { unlockedMain: 5, completed: ['main/001'], score: 40, timeLimitSec: 240, seenPowers: ['aimant'], lastWorld: 'volcan' };
+    const data: SaveData = { unlockedMain: 5, completed: ['main/001'], score: 40, timeLimitSec: 600, seenPowers: ['aimant'], lastWorld: 'volcan' };
     writeSave(data, s);
     expect(loadSave(s)).toEqual(data);
   });

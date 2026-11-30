@@ -10,15 +10,13 @@ import { loadAvatar } from '../avatar/storage';
 import { ensureAvatarTextures } from '../avatar/textures';
 import { RoomLink } from '../session/RoomLink';
 import { DomForm } from '../ui/DomForm';
-import { loadSave, MAX_TIME_SEC, MIN_TIME_SEC, writeSave } from '../save';
+import { loadSave } from '../save';
 import type { SaveData } from '../save';
 import { Backdrop } from '../render/Backdrop';
 import { menuWorld } from '../themes';
 import { ControlsEditor } from '../ui/ControlsEditor';
 import { ACCENT, createButton, FONT } from '../ui/Dialog';
-import { formatClock } from '../ui/Hud';
 
-const TIME_STEP_SEC = 30;
 const CONNECTING = 'Connexion au serveur…';
 
 /** L'URL `?salle=` n'est utilisée qu'au premier affichage du menu. */
@@ -93,8 +91,8 @@ export class MenuScene extends Phaser.Scene {
     const btnW = Math.min(360, width - 48);
     const btnH = Math.round(Math.max(40, Math.min(60, height * 0.08)));
     const step = btnH * 1.25;
-    // Quatre boutons et le réglage du chrono : on remonte la colonne si l'écran est bas.
-    const needed = 3 * step + btnH * 1.6 + 56;
+    // Quatre lignes de boutons : on remonte la colonne si l'écran est bas.
+    const needed = 3 * step + btnH * 0.5 + 24;
     let y = Math.max(titleY + titleSize * 0.5 + btnH * 0.7, Math.min(height * 0.38, height - needed));
     createButton(this, width / 2, y, btnW, btnH, 'Solo', () => this.openSolo());
     y += step;
@@ -112,8 +110,6 @@ export class MenuScene extends Phaser.Scene {
     createButton(this, width / 2 + halfW / 2 + 6, y, halfW, btnH, 'Réglages', () => this.openSettings(), {
       fontSize: halfFont,
     });
-    y += btnH * 1.6;
-    this.buildSlider(width / 2, y, btnW);
   }
 
   /** Réglages : commandes tactiles (joystick ou flèches, taille, placement). */
@@ -262,34 +258,5 @@ export class MenuScene extends Phaser.Scene {
         onSubmit: () => this.closeForm(),
       }),
     );
-  }
-
-  private buildSlider(cx: number, y: number, w: number): void {
-    const label = this.add
-      .text(cx, y, '', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', stroke: '#06101c', strokeThickness: 4 })
-      .setOrigin(0.5);
-    const trackY = y + 34;
-    const left = cx - w / 2;
-    this.add.rectangle(cx, trackY, w, 8, 0xffffff, 0.3);
-    const knob = this.add.circle(0, trackY, 14, 0xffd15c).setStrokeStyle(2, 0x000000, 0.5);
-    const steps = (MAX_TIME_SEC - MIN_TIME_SEC) / TIME_STEP_SEC;
-
-    const apply = (sec: number): void => {
-      const v = Math.min(MAX_TIME_SEC, Math.max(MIN_TIME_SEC, sec));
-      this.save.timeLimitSec = v;
-      knob.setX(left + ((v - MIN_TIME_SEC) / (MAX_TIME_SEC - MIN_TIME_SEC)) * w);
-      label.setText(`Chrono par niveau : ${formatClock(v)}`);
-    };
-    const fromPointer = (px: number): void => {
-      const ratio = Math.min(1, Math.max(0, (px - left) / w));
-      apply(MIN_TIME_SEC + Math.round(ratio * steps) * TIME_STEP_SEC);
-      writeSave({ ...loadSave(), timeLimitSec: this.save.timeLimitSec });
-    };
-    const zone = this.add.rectangle(cx, trackY, w + 28, 48, 0xffffff, 0.001).setInteractive({ useHandCursor: true });
-    zone.on('pointerdown', (p: Phaser.Input.Pointer) => fromPointer(p.x));
-    zone.on('pointermove', (p: Phaser.Input.Pointer) => {
-      if (p.isDown) fromPointer(p.x);
-    });
-    apply(this.save.timeLimitSec);
   }
 }

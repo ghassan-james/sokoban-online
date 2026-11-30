@@ -1207,6 +1207,8 @@ export class BoardView {
         ease: 'Quad.easeOut',
         onComplete: () => s.img.setVisible(false).setAlpha(1),
       });
+      // Sans limite de temps, le sablier ne donne rien : pas de « +30 s ».
+      if (s.item.kind === 'sablier' && this.state.ticksLeft === null) return;
       const label = s.item.kind === 'sablier' ? '+30 s' : '+1';
       const t = this.scene.add
         .text(s.img.x, s.img.y - tile * 0.2, label, {

@@ -3,7 +3,8 @@
 import * as Phaser from 'phaser';
 import { WORLDS } from '@sokoban/core';
 import { getLevelSet } from '../levels';
-import { loadSave } from '../save';
+import { coopTimeLabel } from '../net';
+import { loadSave, nextSoloTime, writeSave } from '../save';
 import type { SaveData } from '../save';
 import { Backdrop } from '../render/Backdrop';
 import { ACCENT, createButton, FONT } from '../ui/Dialog';
@@ -49,7 +50,7 @@ export class LevelPickerScene extends Phaser.Scene {
 
     const small = width < 640;
     const pad = 16;
-    // Barre du haut : retour, titre, score.
+    // Barre du haut : retour, titre, temps (écran large), score (très large).
     const topH = small ? 44 : 56;
     createButton(this, pad + 50, topH / 2 + 6, 100, topH - 8, 'Retour', () => this.back(), {
       fontSize: small ? 15 : 18,
@@ -64,9 +65,20 @@ export class LevelPickerScene extends Phaser.Scene {
         strokeThickness: small ? 3 : 4,
       })
       .setOrigin(0.5);
-    if (!small) {
+    // Temps d'un niveau solo : un bouton qui fait défiler les choix du coop (« Sans limite » compris).
+    // Écran large : dans la barre du haut ; étroit : sur sa propre ligne, sous les onglets.
+    const timeW = small ? Math.min(240, width - pad * 2) : 180;
+    const timeH = small ? 34 : topH - 8;
+    const placeTime = (x: number, y: number): void => {
+      createButton(this, x, y, timeW, timeH, `Temps : ${coopTimeLabel(this.save.timeLimitSec)}`, () => this.cycleTime(), {
+        fontSize: small ? 15 : 18,
+        fill: 0x5a2f7a,
+      });
+    };
+    if (!small) placeTime(width - pad - timeW / 2, topH / 2 + 6);
+    if (!small && width >= 860) {
       this.add
-        .text(width - pad, topH / 2 + 6, `Score ${this.save.score}`, {
+        .text(width - pad - timeW - 16, topH / 2 + 6, `Score ${this.save.score}`, {
           fontFamily: FONT,
           fontSize: '18px',
           color: '#ffffff',
@@ -93,8 +105,14 @@ export class LevelPickerScene extends Phaser.Scene {
       });
     });
 
+    let tabsBottom = tabsTop + tabRows * (tabH + 6);
+    if (small) {
+      placeTime(width / 2, tabsBottom + 4 + timeH / 2);
+      tabsBottom += timeH + 10;
+    }
+
     // Grille des niveaux.
-    const gridTop = tabsTop + tabRows * (tabH + 6) + 14;
+    const gridTop = tabsBottom + 14;
     const rows = LEVELS_PER_WORLD / COLS;
     const gap = 10;
     const cell = Math.max(
@@ -119,6 +137,14 @@ export class LevelPickerScene extends Phaser.Scene {
         fill: done ? 0x1f5a37 : 0x1d3a5c,
       });
     }
+  }
+
+  /** Temps suivant, enregistré tout de suite (relu de la sauvegarde pour ne rien écraser). */
+  private cycleTime(): void {
+    const timeLimitSec = nextSoloTime(this.save.timeLimitSec);
+    this.save = { ...loadSave(), timeLimitSec };
+    writeSave(this.save);
+    this.build();
   }
 
   private openWorld(i: number): void {

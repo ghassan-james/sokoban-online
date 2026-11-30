@@ -12,7 +12,8 @@ const MAX_HISTORY = 200;
 export class LocalSession implements Session {
   readonly localPlayer = 0;
   private current: GameState;
-  private readonly timeLimitSec: number;
+  /** Temps du niveau ; null : sans limite (pas de chrono, le sablier n'a aucun effet). */
+  private readonly timeLimitSec: number | null;
   private accMs = 0;
   /**
    * Entrées du joueur (touche maintenue, dernière direction et pouvoir gardés jusqu'au prochain
@@ -26,15 +27,16 @@ export class LocalSession implements Session {
   private history: GameState[] = [];
 
   /**
-   * `timeLimitSec` : durée choisie par le joueur, utilisée si le niveau n'impose pas la sienne.
+   * `timeLimitSec` : temps choisi par le joueur (null : sans limite). Il passe avant celui que le
+   * niveau impose (`level.timeLimitSec`), comme le choix de l'hôte en coop.
    * `powers` : pouvoirs débloqués par la sauvegarde (voir `unlockedPowers`).
    */
   constructor(
     readonly level: LevelDef,
-    timeLimitSec: number,
+    timeLimitSec: number | null,
     private readonly powers: readonly PowerId[] = [],
   ) {
-    this.timeLimitSec = level.timeLimitSec ?? timeLimitSec;
+    this.timeLimitSec = timeLimitSec;
     this.current = createState(level, 1, this.timeLimitSec, powers);
   }
 

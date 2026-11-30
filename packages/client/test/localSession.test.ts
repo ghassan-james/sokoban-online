@@ -80,13 +80,33 @@ describe('LocalSession', () => {
     expect(s.state.boxes[0]).toMatchObject({ x: 4, y: 1 });
   });
 
-  it('utilise la durée passée quand le niveau n’en impose pas', () => {
-    expect(new LocalSession(level, 30).state.ticksLeft).toBe((30 * 1000) / TICK_MS);
+  it('le temps choisi par le joueur passe avant celui du niveau', () => {
+    expect(new LocalSession(level, 300).state.ticksLeft).toBe((300 * 1000) / TICK_MS);
     const timed = parseLevel(
       'test/chrono',
       ['name: C', 'world: classique', 'time: 60', '---', '#####', '#@$.#', '#####'].join('\n'),
     );
-    expect(new LocalSession(timed, 30).state.ticksLeft).toBe((60 * 1000) / TICK_MS);
+    expect(new LocalSession(timed, 180).state.ticksLeft).toBe((180 * 1000) / TICK_MS);
+    expect(new LocalSession(timed, null).state.ticksLeft).toBeNull();
+  });
+
+  it('sans limite : pas de chrono, jamais de défaite au temps, sablier sans effet, victoire normale', () => {
+    const l = parseLevel(
+      'test/sans-limite',
+      ['name: S', 'world: classique', 'time: 60', '---', '#######', '#@s $.#', '#######'].join('\n'),
+    );
+    const s = new LocalSession(l, null);
+    s.update(TICK_MS * 2000); // bien plus que 60 s, par tranches limitées à 5 ticks
+    for (let i = 0; i < 2000; i++) s.update(TICK_MS);
+    expect(s.state.status).toBe('playing');
+    expect(s.state.ticksLeft).toBeNull();
+    s.setIntent('right');
+    for (let i = 0; i < 60 && s.state.status === 'playing'; i++) s.update(TICK_MS);
+    expect(s.state.items).toEqual([]); // sablier ramassé
+    expect(s.state.ticksLeft).toBeNull();
+    expect(s.state.status).toBe('won');
+    s.restart();
+    expect(s.state.ticksLeft).toBeNull();
   });
 
   it('appelle onChange une fois par tick, plus du tout après désabonnement', () => {

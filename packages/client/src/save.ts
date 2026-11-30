@@ -1,7 +1,7 @@
-// Sauvegarde locale (progression, score, réglage du chrono, pouvoirs déjà annoncés, dernier monde
-// joué). Pur : pas de Phaser.
+// Sauvegarde locale (progression, score, temps des niveaux solo, pouvoirs déjà annoncés, dernier
+// monde joué). Pur : pas de Phaser.
 
-import { parsePowers, WORLDS } from '@sokoban/core';
+import { COOP_TIME_CHOICES_SEC, parsePowers, WORLDS } from '@sokoban/core';
 import type { PowerId, WorldId } from '@sokoban/core';
 
 export interface SaveData {
@@ -9,7 +9,8 @@ export interface SaveData {
   unlockedMain: number;
   completed: string[];
   score: number;
-  timeLimitSec: number;
+  /** Temps d'un niveau solo : une valeur de `COOP_TIME_CHOICES_SEC` (secondes), ou null = sans limite. */
+  timeLimitSec: number | null;
   /** Pouvoirs déjà annoncés par « Nouveau pouvoir : … ! » (une seule fois chacun). */
   seenPowers: PowerId[];
   /** Monde du dernier niveau joué (fond des menus) ; null : aucun encore. */
@@ -17,12 +18,35 @@ export interface SaveData {
 }
 
 export const SAVE_KEY = 'sokoban-online/save/v1';
-export const MIN_TIME_SEC = 30;
-export const MAX_TIME_SEC = 600;
 export const WIN_POINTS = 10;
+/** Temps solo par défaut : 5 min. */
+export const DEFAULT_SOLO_TIME_SEC = 300;
 
 function defaults(): SaveData {
-  return { unlockedMain: 1, completed: [], score: 0, timeLimitSec: 180, seenPowers: [], lastWorld: null };
+  return { unlockedMain: 1, completed: [], score: 0, timeLimitSec: DEFAULT_SOLO_TIME_SEC, seenPowers: [], lastWorld: null };
+}
+
+/** Durées proposées (sans « Sans limite »), dans l'ordre croissant. */
+const TIMED_CHOICES = COOP_TIME_CHOICES_SEC.filter((t): t is number => t !== null);
+
+/**
+ * Temps solo lu depuis la sauvegarde. null : sans limite. Un nombre hors des choix (ancien curseur,
+ * de 30 s à 10 min) prend le choix le plus proche ; à égale distance, le plus long. Absent ou
+ * illisible : 5 min.
+ */
+export function parseSoloTime(v: unknown): number | null {
+  if (v === null) return null;
+  if (typeof v !== 'number' || !Number.isFinite(v)) return DEFAULT_SOLO_TIME_SEC;
+  let best = TIMED_CHOICES[0]!;
+  for (const t of TIMED_CHOICES) if (Math.abs(t - v) <= Math.abs(best - v)) best = t;
+  return best;
+}
+
+/** Choix suivant du bouton « Temps » : 3, 5, 10, 20 min, sans limite, puis de nouveau 3 min. */
+export function nextSoloTime(sec: number | null): number | null {
+  const i = COOP_TIME_CHOICES_SEC.indexOf(sec);
+  const next = COOP_TIME_CHOICES_SEC[(i + 1) % COOP_TIME_CHOICES_SEC.length];
+  return next === undefined ? DEFAULT_SOLO_TIME_SEC : next;
 }
 
 function defaultStorage(): Storage | null {
@@ -51,7 +75,7 @@ export function loadSave(storage?: Storage | null): SaveData {
     const p = parsed as Record<string, unknown>;
     out.unlockedMain = Math.max(1, int(p.unlockedMain, 1));
     out.score = Math.max(0, int(p.score, 0));
-    out.timeLimitSec = Math.min(MAX_TIME_SEC, Math.max(MIN_TIME_SEC, int(p.timeLimitSec, 180)));
+    out.timeLimitSec = parseSoloTime(p.timeLimitSec);
     out.seenPowers = parsePowers(p.seenPowers);
     out.lastWorld = (WORLDS as readonly unknown[]).includes(p.lastWorld) ? (p.lastWorld as WorldId) : null;
     if (Array.isArray(p.completed)) {
