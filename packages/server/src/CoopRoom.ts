@@ -118,9 +118,15 @@ interface Game {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;
 
-function cleanName(raw: unknown, fallback: string): string {
+/** Pseudo propre : sans caractères de contrôle ni retours à la ligne, espaces multiples réduits. */
+export function cleanName(raw: unknown, fallback: string): string {
   if (typeof raw !== 'string') return fallback;
-  const name = raw.trim().slice(0, MAX_NAME_LENGTH);
+  const name = raw
+    .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim()
+    .slice(0, MAX_NAME_LENGTH)
+    .trim();
   return name.length > 0 ? name : fallback;
 }
 

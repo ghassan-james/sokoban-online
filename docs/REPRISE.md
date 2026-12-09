@@ -137,7 +137,7 @@ Une tâche planifiée Claude, « Sokoban – avancée autonome », s'exécute da
 
 Ce sont des petites tâches sûres, qu'une IA peut faire seule, dans l'ordre. Pour chacune : une branche `auto/<nom>`, des tests, une pull request. Ne jamais fusionner soi-même.
 
-- [ ] Serveur : nettoyer les pseudos (retirer les retours à la ligne et les caractères de contrôle, réduire les espaces multiples) dans `cleanName` de `packages/server/src/CoopRoom.ts`, avec un test.
+- [x] Serveur : nettoyer les pseudos (retirer les retours à la ligne et les caractères de contrôle, réduire les espaces multiples) dans `cleanName` de `packages/server/src/CoopRoom.ts`, avec un test.
 - [ ] Serveur : remplacer `MAX_MAIN_LEVELS = 140`, écrit en dur dans `CoopRoom.ts`, par le nombre de niveaux `main/*` chargés.
 - [ ] Core : `parseLevel` doit refuser une clé d'en-tête en double, avec un test.
 - [ ] Core : n'émettre `boxOnGoal` que si la caisse n'était pas déjà sur un objectif avant le mouvement, avec un test.
@@ -145,6 +145,8 @@ Ce sont des petites tâches sûres, qu'une IA peut faire seule, dans l'ordre. Po
 - [ ] Client : au démarrage, ne précharger que le thème du monde du niveau demandé, et charger les autres à la demande.
 
 ## Décisions prises en route
+
+- Pseudos : tous les caractères de contrôle et de format Unicode (dont les espaces de largeur nulle) sont remplacés par une espace, puis les espaces multiples réduits. Coût si faux : retoucher la regex de `cleanName`.
 
 Ces décisions ne figurent pas toutes dans le document de conception.
 
@@ -166,7 +168,6 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 - L'événement `boxOnGoal` se déclenche aussi quand une caisse passe d'un objectif à un autre.
 - Les 7 mondes sont tous préchargés au démarrage (3,9 Mo).
 - Il n'y a pas de test de partie à 4 joueurs.
-- Les pseudos peuvent contenir des retours à la ligne (à nettoyer côté serveur).
 - Aucune limite de création de salles par adresse IP (à ajouter avant une sortie publique).
 - `MAX_MAIN_LEVELS = 140` est écrit en dur dans `CoopRoom.ts`.
 - `express` et `@colyseus/tools` sont des dépendances inutilisées.
