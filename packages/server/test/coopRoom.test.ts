@@ -18,7 +18,7 @@ import {
   type VotesMessage,
 } from '@sokoban/core';
 import { createGameServer } from '../src/app';
-import { CoopRoom, pickGameSlots, progressAfterGame } from '../src/CoopRoom';
+import { CoopRoom, cleanName, pickGameSlots, progressAfterGame } from '../src/CoopRoom';
 import { getLevels } from '../src/levels';
 import { generateRoomCode } from '../src/roomCode';
 
@@ -780,5 +780,17 @@ describe('CoopRoom à 3', () => {
     await ia.next<LevelMessage>('level');
     const s = await ia.next<StateMessage>('state', (m) => m.state.tick === 1);
     expect(s.state.tick).toBe(1);
+  });
+});
+
+describe('cleanName', () => {
+  it('retire retours à la ligne et caractères de contrôle, réduit les espaces', () => {
+    expect(cleanName('Al\nice\r\n', 'X')).toBe('Al ice');
+    expect(cleanName('  a \t\t  b\u0000c  ', 'X')).toBe('a b c');
+    expect(cleanName('Bob Smith​', 'X')).toBe('Bob Smith');
+  });
+  it('retombe sur le défaut si rien ne reste ou si ce n’est pas du texte', () => {
+    expect(cleanName(' \n\t ', 'Joueur 1')).toBe('Joueur 1');
+    expect(cleanName(42, 'Joueur 1')).toBe('Joueur 1');
   });
 });
