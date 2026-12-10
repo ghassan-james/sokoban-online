@@ -114,6 +114,19 @@ describe('step - solo', () => {
     expect(r.events).toEqual([{ type: 'blocked', player: 0 }]);
   });
 
+  it('boxOnGoal is not emitted when a box slides from one goal to another', () => {
+    const l = lvl('#######\n#@*.$ #\n#######');
+    const r = step(l, facing(createState(l, 1, 60), 'right'), ['right']);
+    expect(r.state.boxes[0]).toMatchObject({ x: 3, y: 1 });
+    expect(r.events.map((e) => e.type)).not.toContain('boxOnGoal');
+  });
+
+  it('boxOnGoal is emitted when a box reaches a goal from a normal cell', () => {
+    const l = lvl('######\n#@$.##\n######');
+    const r = step(l, facing(createState(l, 1, 60), 'right'), ['right']);
+    expect(r.events).toContainEqual({ type: 'boxOnGoal', box: 0 });
+  });
+
   it('winning', () => {
     const l = lvl('#####\n#@$.#\n#####');
     const r = step(l, facing(createState(l, 1, 60), 'right'), ['right']);
