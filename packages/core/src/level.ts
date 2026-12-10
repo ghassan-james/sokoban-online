@@ -58,6 +58,7 @@ export function parseLevel(id: string, text: string): LevelDef {
     if (!HEADER_KEYS.includes(key)) {
       fail(`clé d'en-tête inconnue « ${key} » (ligne ${i + 1})`);
     }
+    if (header.has(key)) fail(`clé d'en-tête en double « ${key} » (ligne ${i + 1})`);
     header.set(key, line.slice(c + 1).trim());
   }
 

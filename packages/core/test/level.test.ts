@@ -4,6 +4,12 @@ import { parseLevel, terrainAt, WORLDS } from '@sokoban/core';
 const hdr = 'name: T\nworld: classique\n---\n';
 
 describe('parseLevel', () => {
+  it('rejects a duplicated header key', () => {
+    expect(() => parseLevel('t', 'name: A\nworld: prairie\nname: B\n---\n#####\n#@$.#\n#####')).toThrow(
+      /en double « name »/,
+    );
+  });
+
   it('parses header and grid', () => {
     const l = parseLevel('main/001', 'name: Test\nworld: prairie\ntime: 60\n---\n#####\n#@$.#\n#####');
     expect(l.id).toBe('main/001');
