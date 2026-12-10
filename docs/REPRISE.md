@@ -141,7 +141,7 @@ Ce sont des petites tâches sûres, qu'une IA peut faire seule, dans l'ordre. Po
 - [ ] Serveur : remplacer `MAX_MAIN_LEVELS = 140`, écrit en dur dans `CoopRoom.ts`, par le nombre de niveaux `main/*` chargés.
 - [ ] Core : `parseLevel` doit refuser une clé d'en-tête en double, avec un test.
 - [ ] Core : n'émettre `boxOnGoal` que si la caisse n'était pas déjà sur un objectif avant le mouvement, avec un test.
-- [ ] Core : ajouter un test qui résout `coop/001` à 4 joueurs.
+- [x] Core : ajouter un test qui résout `coop/001` à 4 joueurs. (fait sur `auto/test-coop-4-joueurs` : J3 et J4 restent dans leur coin pendant que J1 et J2 poussent ; décision : on ne teste pas un rôle actif pour 4 joueurs, la caisse A ne pesant que 2. Coût si faux : ajouter une solution plus collective.)
 - [ ] Client : au démarrage, ne précharger que le thème du monde du niveau demandé, et charger les autres à la demande.
 
 ## Décisions prises en route
@@ -165,7 +165,7 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 - Le parseur de niveaux écrase silencieusement une clé d'en-tête en double.
 - L'événement `boxOnGoal` se déclenche aussi quand une caisse passe d'un objectif à un autre.
 - Les 7 mondes sont tous préchargés au démarrage (3,9 Mo).
-- Il n'y a pas de test de partie à 4 joueurs.
+- Le seul test de partie à 4 joueurs est `coop/001` (2 joueurs actifs, 2 immobiles).
 - Les pseudos peuvent contenir des retours à la ligne (à nettoyer côté serveur).
 - Aucune limite de création de salles par adresse IP (à ajouter avant une sortie publique).
 - `MAX_MAIN_LEVELS = 140` est écrit en dur dans `CoopRoom.ts`.
