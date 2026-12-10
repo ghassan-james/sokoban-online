@@ -140,7 +140,7 @@ Ce sont des petites tâches sûres, qu'une IA peut faire seule, dans l'ordre. Po
 - [ ] Serveur : nettoyer les pseudos (retirer les retours à la ligne et les caractères de contrôle, réduire les espaces multiples) dans `cleanName` de `packages/server/src/CoopRoom.ts`, avec un test.
 - [ ] Serveur : remplacer `MAX_MAIN_LEVELS = 140`, écrit en dur dans `CoopRoom.ts`, par le nombre de niveaux `main/*` chargés.
 - [ ] Core : `parseLevel` doit refuser une clé d'en-tête en double, avec un test.
-- [ ] Core : n'émettre `boxOnGoal` que si la caisse n'était pas déjà sur un objectif avant le mouvement, avec un test.
+- [x] Core : n'émettre `boxOnGoal` que si la caisse n'était pas déjà sur un objectif avant le mouvement, avec un test. (Fait sur `auto/box-on-goal`. Décision : une caisse qui glisse d'un objectif à un autre n'émet plus l'événement ; coût si faux : retirer la garde `before` dans `rules.ts`, les effets sonores/visuels client ne se rejouent plus dans ce cas.)
 - [ ] Core : ajouter un test qui résout `coop/001` à 4 joueurs.
 - [ ] Client : au démarrage, ne précharger que le thème du monde du niveau demandé, et charger les autres à la demande.
 
@@ -163,7 +163,6 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 ## Petits défauts connus, non bloquants
 
 - Le parseur de niveaux écrase silencieusement une clé d'en-tête en double.
-- L'événement `boxOnGoal` se déclenche aussi quand une caisse passe d'un objectif à un autre.
 - Les 7 mondes sont tous préchargés au démarrage (3,9 Mo).
 - Il n'y a pas de test de partie à 4 joueurs.
 - Les pseudos peuvent contenir des retours à la ligne (à nettoyer côté serveur).

@@ -411,7 +411,10 @@ export function step(
   breakCracks(level, cells, left, players, boxes, events);
 
   for (const b of boxes) {
-    if (movedBoxes.has(b.id) && isBoxOnGoal(level, b)) events.push({ type: 'boxOnGoal', box: b.id });
+    if (!movedBoxes.has(b.id) || !isBoxOnGoal(level, b)) continue;
+    const before = state.boxes.find((o) => o.id === b.id);
+    if (before && isBoxOnGoal(level, before)) continue; // déjà sur un objectif
+    events.push({ type: 'boxOnGoal', box: b.id });
   }
 
   // --- 7. Terrain, morts, objets, résurrections (voir mechanics.ts) --------
