@@ -138,7 +138,7 @@ Une tâche planifiée Claude, « Sokoban – avancée autonome », s'exécute da
 Ce sont des petites tâches sûres, qu'une IA peut faire seule, dans l'ordre. Pour chacune : une branche `auto/<nom>`, des tests, une pull request. Ne jamais fusionner soi-même.
 
 - [ ] Serveur : nettoyer les pseudos (retirer les retours à la ligne et les caractères de contrôle, réduire les espaces multiples) dans `cleanName` de `packages/server/src/CoopRoom.ts`, avec un test.
-- [ ] Serveur : remplacer `MAX_MAIN_LEVELS = 140`, écrit en dur dans `CoopRoom.ts`, par le nombre de niveaux `main/*` chargés.
+- [x] Serveur : remplacer `MAX_MAIN_LEVELS = 140`, écrit en dur dans `CoopRoom.ts`, par le nombre de niveaux `main/*` chargés.
 - [ ] Core : `parseLevel` doit refuser une clé d'en-tête en double, avec un test.
 - [ ] Core : n'émettre `boxOnGoal` que si la caisse n'était pas déjà sur un objectif avant le mouvement, avec un test.
 - [ ] Core : ajouter un test qui résout `coop/001` à 4 joueurs.
@@ -160,6 +160,11 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 - En coop, c'est l'hôte qui choisit le temps à la création de la salle, et ce choix remplace celui du niveau.
 - Après le départ de l'hôte, la salle garde la progression (`unlockedMain`) de celui qui l'a créée.
 
+## Décisions de la tâche autonome `auto/max-niveaux-main`
+
+- Le nombre de niveaux `main/*` est compté à chaque usage (`countMainLevels(getLevels().keys())`) plutôt qu'une fois au chargement du module, pour suivre les niveaux ajoutés dans les tests. Coût si faux : négligeable (ajouter un cache).
+- Les tests ont tourné sous Node 22.23 (Node 26 non téléchargeable dans l'environnement cloud) : à revérifier en CI.
+
 ## Petits défauts connus, non bloquants
 
 - Le parseur de niveaux écrase silencieusement une clé d'en-tête en double.
@@ -168,7 +173,6 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 - Il n'y a pas de test de partie à 4 joueurs.
 - Les pseudos peuvent contenir des retours à la ligne (à nettoyer côté serveur).
 - Aucune limite de création de salles par adresse IP (à ajouter avant une sortie publique).
-- `MAX_MAIN_LEVELS = 140` est écrit en dur dans `CoopRoom.ts`.
 - `express` et `@colyseus/tools` sont des dépendances inutilisées.
 - Une touche encore enfoncée à la fermeture d'un menu ne fait rien tant qu'elle n'est pas relâchée puis enfoncée à nouveau.
 - Un joueur qui a voté puis s'est déconnecté reste compté dans le vote en cours.

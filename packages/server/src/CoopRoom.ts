@@ -51,8 +51,13 @@ const usedCodes = new Set<string>();
 
 const DEFAULT_LEVEL = 'coop/001';
 const MIN_PLAYERS = 2;
-/** Nombre de niveaux principaux (borne haute de unlockedMain). */
-const MAX_MAIN_LEVELS = 140;
+/** Nombre de niveaux principaux chargés (borne haute de unlockedMain). */
+export function countMainLevels(ids: Iterable<string>): number {
+  let n = 0;
+  for (const id of ids) if (id.startsWith('main/')) n++;
+  return n;
+}
+const maxMainLevels = (): number => countMainLevels(getLevels().keys());
 
 /**
  * Répartit les emplacements connectés (ordre croissant) entre joueurs de la partie
@@ -156,7 +161,7 @@ export class CoopRoom extends Room {
     this.maxClients = size;
     const unlocked = o.unlockedMain;
     this.unlockedMain =
-      typeof unlocked === 'number' && Number.isFinite(unlocked) ? Math.min(MAX_MAIN_LEVELS, Math.max(0, Math.floor(unlocked))) : 0;
+      typeof unlocked === 'number' && Number.isFinite(unlocked) ? Math.min(maxMainLevels(), Math.max(0, Math.floor(unlocked))) : 0;
     this.timeLimitSec = parseTimeLimit(o.timeLimitSec);
     this.slots = Array.from({ length: size }, () => null);
 
@@ -406,7 +411,7 @@ export class CoopRoom extends Room {
         { levelId: this.levelId, unlockedMain: this.unlockedMain },
         state.status,
         [...getLevels().keys()],
-        MAX_MAIN_LEVELS,
+        maxMainLevels(),
       );
       this.levelId = next.levelId;
       this.unlockedMain = next.unlockedMain;

@@ -18,7 +18,7 @@ import {
   type VotesMessage,
 } from '@sokoban/core';
 import { createGameServer } from '../src/app';
-import { CoopRoom, pickGameSlots, progressAfterGame } from '../src/CoopRoom';
+import { CoopRoom, countMainLevels, pickGameSlots, progressAfterGame } from '../src/CoopRoom';
 import { getLevels } from '../src/levels';
 import { generateRoomCode } from '../src/roomCode';
 
@@ -780,5 +780,15 @@ describe('CoopRoom à 3', () => {
     await ia.next<LevelMessage>('level');
     const s = await ia.next<StateMessage>('state', (m) => m.state.tick === 1);
     expect(s.state.tick).toBe(1);
+  });
+});
+
+describe('countMainLevels', () => {
+  it('ne compte que les niveaux main/*', () => {
+    expect(countMainLevels(['main/001', 'main/002', 'coop/001', 'demo/main/x'])).toBe(2);
+    expect(countMainLevels([])).toBe(0);
+  });
+  it('correspond aux niveaux chargés du dépôt', () => {
+    expect(countMainLevels(getLevels().keys())).toBeGreaterThan(0);
   });
 });
