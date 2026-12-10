@@ -77,6 +77,8 @@ const SOLUTIONS: Record<string, Partial<Record<1 | 2 | 3 | 4, string[]>>> = {
   'coop/001.txt': {
     1: ['R', 'R', 'D', 'D', 'D'],
     2: ['RL', 'RL', 'D.', '.L', 'DD', 'DD'],
+    // J3 et J4 restent dans leur coin : la caisse A pèse 2, deux poussées suffisent.
+    4: ['RL..', 'RL..', 'D...', '.L..', 'DD..', 'DD..'],
   },
   'coop/002.txt': {
     1: [
@@ -141,6 +143,7 @@ describe('niveaux coop', () => {
       expect(SOLUTIONS[path]?.[2], path).toBeDefined();
     }
     expect(SOLUTIONS['coop/003.txt']?.[3]).toBeDefined();
+    expect(SOLUTIONS['coop/001.txt']?.[4]).toBeDefined();
   });
 
   it('coop/001 : à 2 joueurs, un joueur seul ne pousse pas la caisse A', () => {
