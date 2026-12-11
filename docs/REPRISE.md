@@ -142,7 +142,7 @@ Ce sont des petites tâches sûres, qu'une IA peut faire seule, dans l'ordre. Po
 - [ ] Core : `parseLevel` doit refuser une clé d'en-tête en double, avec un test.
 - [ ] Core : n'émettre `boxOnGoal` que si la caisse n'était pas déjà sur un objectif avant le mouvement, avec un test.
 - [ ] Core : ajouter un test qui résout `coop/001` à 4 joueurs.
-- [ ] Client : au démarrage, ne précharger que le thème du monde du niveau demandé, et charger les autres à la demande.
+- [x] Client : au démarrage, ne précharger que le thème du monde du niveau demandé, et charger les autres à la demande. **Sans objet** : depuis le chantier « ressenti », les décors sont dessinés par le code et `assetManifest()` ne charge que 6 sprites communs (déjà couvert par `themes.test.ts`). Aucun code modifié. Coût si faux : aucun, la tâche n'a plus de raison d'être.
 
 ## Décisions prises en route
 
@@ -164,7 +164,6 @@ Ces décisions ne figurent pas toutes dans le document de conception.
 
 - Le parseur de niveaux écrase silencieusement une clé d'en-tête en double.
 - L'événement `boxOnGoal` se déclenche aussi quand une caisse passe d'un objectif à un autre.
-- Les 7 mondes sont tous préchargés au démarrage (3,9 Mo).
 - Il n'y a pas de test de partie à 4 joueurs.
 - Les pseudos peuvent contenir des retours à la ligne (à nettoyer côté serveur).
 - Aucune limite de création de salles par adresse IP (à ajouter avant une sortie publique).
